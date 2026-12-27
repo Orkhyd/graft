@@ -25,6 +25,6 @@ Package {
             "MonitorFromPoint", "GetMonitorInfoW", "GetDpiForMonitor", "SystemParametersInfoW",
             "CreateThread", "CryptProtectData", "CryptUnprotectData", "LocalFree", "GetLastInputInfo", "GetTickCount64", "Sleep", "CreateMutexW", "GetLastError", "WaitForSingleObject",
         ]
-        windows: Link { libs: ["user32", "ole32", "oleaut32", "gdi32", "shell32", "advapi32", "d2d1", "dwrite", "shcore", "crypt32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+        windows: Link { libs: ["user32", "ole32", "oleaut32", "gdi32", "shell32", "advapi32", "d2d1", "dwrite", "shcore", "crypt32", "libvcruntime"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
 }

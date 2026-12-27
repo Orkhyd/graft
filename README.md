@@ -12,7 +12,7 @@ Where the text cannot go inside the box, as in a terminal, a small label shows i
 
 ## Run
 
-Start `graft.exe`. If the older Cue runs, exit it first. Keep the `fonts` folder next to it. Graft lives in the tray: pause, start with Windows, settings, forget everything, exit.
+[Download Graft](https://github.com/Orkhyd/graft/releases/latest), extract it and start `graft.exe`. Windows warns once, because it is not signed: **More info**, then **Run anyway**. If the older Cue runs, exit it first. Keep the `fonts` folder next to it. Graft lives in the tray: pause, start with Windows, settings, forget everything, exit.
 
 Its settings are in `%LOCALAPPDATA%\Graft\settings.json`, and its memory is in `memory.graft` there.
 

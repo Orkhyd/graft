@@ -1,5 +1,5 @@
 name: build
-on: { push: { paths-ignore: ["docs/**", "**.md", "LICENSE"] }, workflow_dispatch: {} }
+on: { push: { branches: [main], tags: ["v*"], paths-ignore: ["docs/**", "**.md", "LICENSE"] }, workflow_dispatch: {} }
 permissions: { contents: read }
 env:
   BLOOD: 0.0.24
@@ -49,10 +49,36 @@ jobs:
         with: { path: .db, key: "keys-${{ env.BLOOD }}-${{ github.run_id }}", restore-keys: "keys-${{ env.BLOOD }}-" }
       - run: blood pkg fetch
       - run: blood --db .db build graft.main -o graft.exe
+      - name: Keep the licences of what is built in
+        shell: pwsh
+        run: |
+          if (Select-String -Path graft.exe -Pattern 'vcruntime140.dll' -Encoding ascii -Quiet) { throw 'graft.exe needs the Visual C++ runtime' }
+          $null = New-Item -ItemType Directory blood-licences
+          foreach ($name in 'LICENSE', 'THIRD-PARTY-NOTICES.md') { Get-ChildItem "$env:RUNNER_TEMP\blood" -Recurse -Filter $name | Select-Object -First 1 | Copy-Item -Destination "blood-licences\$name" }
       - run: .\graft.exe read | Out-Host
       - name: Press the real keys
         shell: powershell
         run: .\scripts\try-keys.ps1
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: graft, path: "graft.exe\nfonts\nproof/*.png" }
+        with: { name: graft, path: "graft.exe\nfonts\nblood-licences\nproof/*.png" }
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [rules, keys]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with: { name: graft, path: built }
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p Graft/licences
+          cp -r built/graft.exe built/fonts Graft/
+          cp LICENSE docs/licences.txt Graft/licences/
+          cp built/blood-licences/LICENSE Graft/licences/Blood.txt
+          cp built/blood-licences/THIRD-PARTY-NOTICES.md Graft/licences/Blood-third-party.md
+          zip -r Graft-windows.zip Graft
+          sha256sum Graft-windows.zip > Graft-windows.zip.sha256
+          gh release create "$GITHUB_REF_NAME" Graft-windows.zip Graft-windows.zip.sha256 --title "Graft ${GITHUB_REF_NAME#v}" --notes-file docs/release.md
