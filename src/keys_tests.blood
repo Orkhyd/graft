@@ -1,4 +1,4 @@
-namespace cue.keys
+namespace graft.keys
 
 const A: u32 = 0x41
 

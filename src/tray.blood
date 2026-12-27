@@ -1,4 +1,4 @@
-namespace cue.tray
+namespace graft.tray
 
 pub shareable extern service Shell {
     fn notify(action: u32, data: u64) -> i32 = "Shell_NotifyIconW";
@@ -37,19 +37,19 @@ const ICON_KIND: u64 = 3
 const GROUP_KIND: u64 = 14
 const USER_ROOT: u64 = 0xFFFF_FFFF_8000_0001
 const RUN_KEY: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
-const RUN_NAME: str = "Cue in Blood"
+const RUN_NAME: str = "Graft"
 
 /// Lends `text` to Windows for one call.
-priv fn lent(text: str, call: (u64) -> i32) -> i32 needs { cue.com.Ole, std.Unsafe } {
-    let at = cue.win.wide(text)
+priv fn lent(text: str, call: (u64) -> i32) -> i32 needs { graft.com.Ole, std.Unsafe } {
+    let at = graft.win.wide(text)
     if at == 0 { return -1 }
     let answer = call(at)
-    cue.com.Ole.free(at)
+    graft.com.Ole.free(at)
     answer
 }
 
 /// The program's own icon, in greys when `paused`.
-pub fn icon(module: u64, paused: bool) -> u64 needs { Shell, cue.com.Ole, std.Unsafe } {
+pub fn icon(module: u64, paused: bool) -> u64 needs { Shell, graft.com.Ole, std.Unsafe } {
     let side = Shell.metric(49)
     let group = Shell.find(module, 1, GROUP_KIND)
     if group == 0 { return 0 }
@@ -58,16 +58,16 @@ pub fn icon(module: u64, paused: bool) -> u64 needs { Shell, cue.com.Ole, std.Un
     if found == 0 { return 0 }
     let from = Shell.lock(Shell.load(module, found))
     let size = Shell.size(module, found).to_u64()
-    let copy = cue.com.Ole.alloc(size)
+    let copy = graft.com.Ole.alloc(size)
     if copy == 0 { return 0 }
-    defer cue.com.Ole.free(copy)
-    for i in 0..size { cue.win.put<u8>(copy + i, cue.win.take<u8>(from + i)) }
-    if paused && cue.win.take<u32>(copy) == 40 {
-        let pixels = cue.win.take<u32>(copy + 4).to_u64() * cue.win.take<u32>(copy + 4).to_u64()
+    defer graft.com.Ole.free(copy)
+    for i in 0..size { graft.win.put<u8>(copy + i, graft.win.take<u8>(from + i)) }
+    if paused && graft.win.take<u32>(copy) == 40 {
+        let pixels = graft.win.take<u32>(copy + 4).to_u64() * graft.win.take<u32>(copy + 4).to_u64()
         for i in 0..pixels {
             let at = copy + 40 + i * 4
-            let grey = greyed(cue.win.take<u8>(at + 2), cue.win.take<u8>(at + 1), cue.win.take<u8>(at))
-            for part in 0..3u64 { cue.win.put<u8>(at + part, grey) }
+            let grey = greyed(graft.win.take<u8>(at + 2), graft.win.take<u8>(at + 1), graft.win.take<u8>(at))
+            for part in 0..3u64 { graft.win.put<u8>(at + part, grey) }
         }
     }
     Shell.icon(copy, size.to_u32(), 1, 0x0003_0000, side, side, 0)
@@ -75,67 +75,67 @@ pub fn icon(module: u64, paused: bool) -> u64 needs { Shell, cue.com.Ole, std.Un
 
 pub fn greyed(r: u8, g: u8, b: u8) -> u8 { ((r.to_u32() * 3 + g.to_u32() * 6 + b.to_u32()) / 10).to_u8() }
 
-priv fn tell(action: u32, window: u64, picture: u64, tip: str) needs { Shell, cue.com.Ole, std.Unsafe } {
-    let at = cue.com.Ole.alloc(DATA_BYTES)
+priv fn tell(action: u32, window: u64, picture: u64, tip: str) needs { Shell, graft.com.Ole, std.Unsafe } {
+    let at = graft.com.Ole.alloc(DATA_BYTES)
     if at == 0 { return }
-    defer cue.com.Ole.free(at)
-    for i in 0..DATA_BYTES / 8 { cue.win.put<u64>(at + i * 8, 0) }
-    cue.win.put<u32>(at, DATA_BYTES.to_u32())
-    cue.win.put<u64>(at + 8, window)
-    cue.win.put<u32>(at + 16, 1)
-    cue.win.put<u32>(at + 20, 7)
-    cue.win.put<u32>(at + 24, CLICKED)
-    cue.win.put<u64>(at + 32, picture)
+    defer graft.com.Ole.free(at)
+    for i in 0..DATA_BYTES / 8 { graft.win.put<u64>(at + i * 8, 0) }
+    graft.win.put<u32>(at, DATA_BYTES.to_u32())
+    graft.win.put<u64>(at + 8, window)
+    graft.win.put<u32>(at + 16, 1)
+    graft.win.put<u32>(at + 20, 7)
+    graft.win.put<u32>(at + 24, CLICKED)
+    graft.win.put<u64>(at + 32, picture)
     let units = std.sys.utf8_to_utf16_nul(tip)
-    for i in 0..std.num.min(units.len(), 127) { cue.win.put<u16>(at + 40 + i * 2, units[i]) }
+    for i in 0..std.num.min(units.len(), 127) { graft.win.put<u16>(at + 40 + i * 2, units[i]) }
     let _ = Shell.notify(action, at)
 }
 
-pub fn add(window: u64, picture: u64, paused: bool) needs { Shell, cue.com.Ole, std.Unsafe } { tell(0, window, picture, tip(paused)) }
-pub fn change(window: u64, picture: u64, paused: bool) needs { Shell, cue.com.Ole, std.Unsafe } { tell(1, window, picture, tip(paused)) }
-pub fn remove(window: u64) needs { Shell, cue.com.Ole, std.Unsafe } { tell(2, window, 0, "") }
+pub fn add(window: u64, picture: u64, paused: bool) needs { Shell, graft.com.Ole, std.Unsafe } { tell(0, window, picture, tip(paused)) }
+pub fn change(window: u64, picture: u64, paused: bool) needs { Shell, graft.com.Ole, std.Unsafe } { tell(1, window, picture, tip(paused)) }
+pub fn remove(window: u64) needs { Shell, graft.com.Ole, std.Unsafe } { tell(2, window, 0, "") }
 
-pub fn tip(paused: bool) -> str { if paused { "Cue (paused)" } else { "Cue" } }
+pub fn tip(paused: bool) -> str { if paused { "Graft (paused)" } else { "Graft" } }
 
-pub fn starts_with_windows() -> bool needs { Shell, cue.com.Ole, std.Unsafe } {
+pub fn starts_with_windows() -> bool needs { Shell, graft.com.Ole, std.Unsafe } {
     lent(RUN_KEY, { key => lent(RUN_NAME, { name => Shell.read_value(USER_ROOT, key, name, 2, 0, 0, 0) }) }) == 0
 }
 
 /// Turns starting with Windows on or off, for this user only.
-pub fn start_with_windows(on: bool) needs { Shell, cue.win.Kernel, cue.com.Ole, std.Unsafe } {
+pub fn start_with_windows(on: bool) needs { Shell, graft.win.Kernel, graft.com.Ole, std.Unsafe } {
     if !on {
         let _ = lent(RUN_KEY, { key => lent(RUN_NAME, { name => Shell.delete_value(USER_ROOT, key, name) }) })
         return
     }
-    let command = "\"${cue.win.own_path()}\""
+    let command = "\"${graft.win.own_path()}\""
     let size = ((std.utf16.utf8_to_utf16(command).len() + 1) * 2).to_u32()
     let _ = lent(RUN_KEY, { key => lent(RUN_NAME, { name => lent(command, { at => Shell.write_value(USER_ROOT, key, name, 1, at, size) }) }) })
 }
 
-pub fn open_settings(path: str) needs { Shell, cue.com.Ole, std.Unsafe } {
+pub fn open_settings(path: str) needs { Shell, graft.com.Ole, std.Unsafe } {
     let _ = lent("notepad.exe", { program => lent("\"$path\"", { file => Shell.open(0, 0, program, file, 0, 1).to_i32() }) })
 }
 
 /// Starts a new copy of this program.
-pub fn start_again() needs { Shell, cue.win.Kernel, cue.com.Ole, std.Unsafe } {
-    let _ = lent(cue.win.own_path(), { program => Shell.open(0, 0, program, 0, 0, 1).to_i32() })
+pub fn start_again() needs { Shell, graft.win.Kernel, graft.com.Ole, std.Unsafe } {
+    let _ = lent(graft.win.own_path(), { program => Shell.open(0, 0, program, 0, 0, 1).to_i32() })
 }
 
 /// Asks before something that cannot be undone.
-pub fn sure(question: str) -> bool needs { Shell, cue.com.Ole, std.Unsafe } {
-    lent(question, { words => lent("Cue", { title => Shell.say(0, words, title, 0x31) }) }) == 1
+pub fn sure(question: str) -> bool needs { Shell, graft.com.Ole, std.Unsafe } {
+    lent(question, { words => lent("Graft", { title => Shell.say(0, words, title, 0x31) }) }) == 1
 }
 
-pub fn warn(text: str) needs { Shell, cue.com.Ole, std.Unsafe } {
-    let _ = lent(text, { words => lent("Cue", { title => Shell.say(0, words, title, 0x30) }) })
+pub fn warn(text: str) needs { Shell, graft.com.Ole, std.Unsafe } {
+    let _ = lent(text, { words => lent("Graft", { title => Shell.say(0, words, title, 0x30) }) })
 }
 
-priv fn item(menu: u64, id: u64, checked: bool, text: str) needs { Shell, cue.com.Ole, std.Unsafe } {
+priv fn item(menu: u64, id: u64, checked: bool, text: str) needs { Shell, graft.com.Ole, std.Unsafe } {
     let _ = lent(text, { at => Shell.add(menu, if checked { 8u32 } else { 0u32 }, id, at) })
 }
 
 /// Shows the menu at the mouse and waits for a choice.
-pub fn ask(window: u64, paused: bool) -> Choice needs { Shell, cue.com.Ole, std.Unsafe } {
+pub fn ask(window: u64, paused: bool) -> Choice needs { Shell, graft.com.Ole, std.Unsafe } {
     let menu = Shell.menu()
     if menu == 0 { return .Nothing }
     item(menu, 1, paused, "Pause")

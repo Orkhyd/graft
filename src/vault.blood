@@ -1,4 +1,4 @@
-namespace cue.vault
+namespace graft.vault
 
 pub shareable extern service Protection {
     fn protect(plain: u64, name: u64, extra: u64, zero: u64, prompt: u64, flags: u32, out: u64) -> i32 = "CryptProtectData";
@@ -9,8 +9,8 @@ pub shareable extern service Protection {
 pub struct Error { pub why: str }
 
 /// The key of the memory in `home`, which only this Windows user can read. A first start makes one.
-pub fn key(home: str) -> [u8; 32] needs { Protection, cue.com.Ole, std.sys.Fs, std.sys.Random, std.Unsafe } fails { Error } {
-    let memory = "$home\\${cue.commands.MEMORY_FILE}"
+pub fn key(home: str) -> [u8; 32] needs { Protection, graft.com.Ole, std.sys.Fs, std.sys.Random, std.Unsafe } fails { Error } {
+    let memory = "$home\\${graft.commands.MEMORY_FILE}"
     let file = "$memory.key"
     if (try std.sys.Fs.exists(file)).ok() ?? true {
         let .Some(sealed) = (try std.sys.Fs.read(file)).ok() else { fail Error { why: "$file cannot be read." } }
@@ -36,21 +36,21 @@ priv fn write(home: str, file: str, sealed: Vec<u8>) needs { std.sys.Fs } fails 
 }
 
 /// `from` sealed or opened by Windows. Empty when Windows refuses.
-priv fn turned(from: Vec<u8>, seal: bool) -> Vec<u8> needs { Protection, cue.com.Ole, std.Unsafe } {
+priv fn turned(from: Vec<u8>, seal: bool) -> Vec<u8> needs { Protection, graft.com.Ole, std.Unsafe } {
     let done: Vec<u8> = []
-    let at = cue.com.Ole.alloc(from.len() + 32)
+    let at = graft.com.Ole.alloc(from.len() + 32)
     if at == 0 { return done }
-    defer cue.com.Ole.free(at)
-    for i in 0..from.len() { cue.win.put<u8>(at + 32 + i, from[i]) }
-    cue.win.put<u64>(at, from.len())
-    cue.win.put<u64>(at + 8, at + 32)
-    cue.win.put<u64>(at + 16, 0)
-    cue.win.put<u64>(at + 24, 0)
+    defer graft.com.Ole.free(at)
+    for i in 0..from.len() { graft.win.put<u8>(at + 32 + i, from[i]) }
+    graft.win.put<u64>(at, from.len())
+    graft.win.put<u64>(at + 8, at + 32)
+    graft.win.put<u64>(at + 16, 0)
+    graft.win.put<u64>(at + 24, 0)
     let answer = if seal { Protection.protect(at, 0, 0, 0, 0, 1, at + 16) } else { Protection.unprotect(at, 0, 0, 0, 0, 1, at + 16) }
     if answer == 0 { return done }
-    let out = cue.win.take<u64>(at + 24)
-    for i in 0..cue.win.take<u32>(at + 16).to_u64() { done.push(cue.win.take<u8>(out + i)) }
-    if !seal { for i in 0..from.len() { cue.win.put<u8>(at + 32 + i, 0) } }
+    let out = graft.win.take<u64>(at + 24)
+    for i in 0..graft.win.take<u32>(at + 16).to_u64() { done.push(graft.win.take<u8>(out + i)) }
+    if !seal { for i in 0..from.len() { graft.win.put<u8>(at + 32 + i, 0) } }
     Protection.free(out)
     done
 }

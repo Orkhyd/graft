@@ -1,4 +1,4 @@
-namespace cue.win
+namespace graft.win
 
 pub shareable extern service User {
     fn find(class: u64, title: u64) -> u64 = "FindWindowW";
@@ -58,9 +58,9 @@ pub fn put<T: std.Copy>(at: u64, move value: T) needs { std.Unsafe } { std.ffi.M
 pub fn take<T: std.Copy>(at: u64) -> T needs { std.Unsafe } { std.ffi.Ptr.from_raw<T>(at).read() }
 
 /// `text` as NUL-terminated UTF-16 in memory the caller frees, or `0`.
-pub fn wide(text: str) -> u64 needs { cue.com.Ole, std.Unsafe } {
+pub fn wide(text: str) -> u64 needs { graft.com.Ole, std.Unsafe } {
     let units = std.sys.utf8_to_utf16_nul(text)
-    let at = cue.com.Ole.alloc(units.len() * 2)
+    let at = graft.com.Ole.alloc(units.len() * 2)
     if at == 0 { return 0 }
     for i in 0..units.len() { put(at + i * 2, units[i]) }
     at
@@ -75,10 +75,10 @@ pub fn words(at: u64, units: u64) -> str needs { std.Unsafe } {
 }
 
 /// The whole path of this program.
-pub fn own_path() -> str needs { Kernel, cue.com.Ole, std.Unsafe } {
-    let at = cue.com.Ole.alloc(2048)
+pub fn own_path() -> str needs { Kernel, graft.com.Ole, std.Unsafe } {
+    let at = graft.com.Ole.alloc(2048)
     if at == 0 { return "" }
-    defer cue.com.Ole.free(at)
+    defer graft.com.Ole.free(at)
     let units = Kernel.path(0, at, 1000)
     words(at, units.to_u64())
 }
@@ -90,25 +90,25 @@ pub fn modifiers() -> bool needs { User } {
     false
 }
 
-priv fn send(all: Vec<Input>) needs { User, cue.com.Ole, std.Unsafe } {
-    let at = cue.com.Ole.alloc(all.len() * 40 + 40)
+priv fn send(all: Vec<Input>) needs { User, graft.com.Ole, std.Unsafe } {
+    let at = graft.com.Ole.alloc(all.len() * 40 + 40)
     if at == 0 { return }
     for i in 0..all.len() { put(at + i * 40, all[i]) }
     User.send_input(all.len().to_u32(), at, 40)
-    cue.com.Ole.free(at)
+    graft.com.Ole.free(at)
 }
 
 priv fn stroke(key: u16, scan: u16, flags: u32) -> Input {
     Input { kind: 1, _gap: 0, key, scan, flags, time: 0, _gap2: 0, extra: SECRET_TAG, _tail: 0 }
 }
 
-pub fn press_down(key: u32) needs { User, cue.com.Ole, std.Unsafe } { send([stroke(key.to_u16(), 0, 0)]) }
+pub fn press_down(key: u32) needs { User, graft.com.Ole, std.Unsafe } { send([stroke(key.to_u16(), 0, 0)]) }
 
-pub fn press(key: u32) needs { User, cue.com.Ole, std.Unsafe } {
+pub fn press(key: u32) needs { User, graft.com.Ole, std.Unsafe } {
     send([stroke(key.to_u16(), 0, 0), stroke(key.to_u16(), 0, 2)])
 }
 
-pub fn type_text(text: str) needs { User, cue.com.Ole, std.Unsafe } {
+pub fn type_text(text: str) needs { User, graft.com.Ole, std.Unsafe } {
     let all: Vec<Input> = []
     for unit in std.utf16.utf8_to_utf16(text) {
         all.push(stroke(0, unit, 4))

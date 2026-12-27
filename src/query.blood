@@ -1,4 +1,4 @@
-namespace cue.query
+namespace graft.query
 
 @derive(Copy, Eq, Show)
 pub enum Source { Any, Tweet, Video, Mail, Code, Message, Prompt, Repo, Site }

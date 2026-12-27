@@ -1,4 +1,4 @@
-namespace cue.ghost
+namespace graft.ghost
 
 test "keys follow the text and move to a new line when they do not fit" {
     assert flowed(100.0, 0, 300.0, [80.0, 50.0], 8.0) == [(108.0f32, 0u32), (196.0, 0)]
@@ -13,9 +13,9 @@ test "a long answer is cut after a word" {
 }
 
 test "the app's ink is used only where it can be read" {
-    let black = cue.canvas.Color { r: 0.0, g: 0.0, b: 0.0 }
-    let white = cue.canvas.Color { r: 1.0, g: 1.0, b: 1.0 }
-    let blue = cue.canvas.Color { r: 0.4, g: 0.6, b: 1.0 }
+    let black = graft.canvas.Color { r: 0.0, g: 0.0, b: 0.0 }
+    let white = graft.canvas.Color { r: 1.0, g: 1.0, b: 1.0 }
+    let blue = graft.canvas.Color { r: 0.4, g: 0.6, b: 1.0 }
     assert readable(.Some(blue), black) == blue
     assert readable(.Some(black), black) == white
     assert readable(.None, white).light() < 0.2

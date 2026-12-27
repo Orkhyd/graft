@@ -1,4 +1,4 @@
-namespace cue.history
+namespace graft.history
 
 const MOST_READS: u64 = 3
 const DATABASE_HEADER: u64 = 100

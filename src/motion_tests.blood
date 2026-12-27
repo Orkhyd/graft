@@ -1,4 +1,4 @@
-namespace cue.motion
+namespace graft.motion
 
 test "movements start at 0, end at 1 and stay there" {
     assert settled(100, 100, 200) == 0.0

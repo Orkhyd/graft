@@ -1,4 +1,4 @@
-namespace cue.importers
+namespace graft.importers
 
 const MOST_AT_ONCE: u64 = 100
 const EPOCH_1601_MS: i64 = 11_644_473_600_000
@@ -31,22 +31,22 @@ pub struct Import {
 /// A source that is open. `items` holds what a file without a database had.
 priv struct Reading {
     app: str
-    database: Option<cue.sqlite.Connection>
+    database: Option<graft.sqlite.Connection>
     visits: str
     since: i64
     last: i64
-    items: Vec<cue.store.Item>
+    items: Vec<graft.store.Item>
     newest: i64
     found: u64
     kept: u64
 }
 
-pub fn Import.new(settings: cue.settings.Settings) -> Import needs { std.sys.Env, std.sys.Fs } {
+pub fn Import.new(settings: graft.settings.Settings) -> Import needs { std.sys.Env, std.sys.Fs } {
     Import { report: [], sources: if settings.paused { [] } else { sources(settings) }, at: 0, reading: .None }
 }
 
 /// Opens one source, or adds a few of its items. Returns whether more remains.
-pub fn Import.step(mut i: Import, mut store: cue.store.Store, settings: cue.settings.Settings, now_ms: i64) -> bool needs { std.sys.Fs } fails { cue.store.Error } {
+pub fn Import.step(mut i: Import, mut store: graft.store.Store, settings: graft.settings.Settings, now_ms: i64) -> bool needs { std.sys.Fs } fails { graft.store.Error } {
     if settings.paused { return false }
     if i.at == i.sources.len() {
         store.trim(settings, now_ms)?
@@ -55,7 +55,7 @@ pub fn Import.step(mut i: Import, mut store: cue.store.Store, settings: cue.sett
     let source = i.sources[i.at].clone()
     let mark = "${source.app}|${source.path}"
     let .Some(r) = std.mem.take(mut i.reading) else {
-        let since = std.num.max(std.num.max(store.mark(mark)?, store.mark("floor")?), cue.store.cutoff(settings, now_ms))
+        let since = std.num.max(std.num.max(store.mark(mark)?, store.mark("floor")?), graft.store.cutoff(settings, now_ms))
         match (try open(source, since)) {
             .Ok(opened) => i.reading = .Some(opened),
             .Err(e) => i.finish("${source.app}: ${e.why}"),
@@ -85,7 +85,7 @@ priv fn Import.finish(mut i: Import, move line: str) {
 }
 
 /// The histories on this PC that `settings` allows.
-pub fn sources(settings: cue.settings.Settings) -> Vec<Source> needs { std.sys.Env, std.sys.Fs } {
+pub fn sources(settings: graft.settings.Settings) -> Vec<Source> needs { std.sys.Env, std.sys.Fs } {
     let out: Vec<Source> = []
     if settings.import_browser_history {
         if std.sys.Env.var_non_empty("LOCALAPPDATA") is .Some(local) {
@@ -125,12 +125,12 @@ priv fn open(source: Source, since: i64) -> Reading needs { std.sys.Fs } fails {
             .Chromium => {
                 r.visits = CHROMIUM_VISITS
                 r.since = (since + EPOCH_1601_MS + 1) * 1000 - 1
-                r.database = .Some(cue.sqlite.Connection.open_to_read(cue.history.image(source.path)?)?)
+                r.database = .Some(graft.sqlite.Connection.open_to_read(graft.history.image(source.path)?)?)
             }
             .Firefox => {
                 r.visits = FIREFOX_VISITS
                 r.since = (since + 1) * 1000 - 1
-                r.database = .Some(cue.sqlite.Connection.open_to_read(cue.history.image(source.path)?)?)
+                r.database = .Some(graft.sqlite.Connection.open_to_read(graft.history.image(source.path)?)?)
             }
         }
     } catch {
@@ -141,14 +141,14 @@ priv fn open(source: Source, since: i64) -> Reading needs { std.sys.Fs } fails {
 }
 
 /// The next items, or none at the end.
-priv fn more(mut r: Reading) -> Vec<cue.store.Item> fails { Error } {
-    let out: Vec<cue.store.Item> = []
+priv fn more(mut r: Reading) -> Vec<graft.store.Item> fails { Error } {
+    let out: Vec<graft.store.Item> = []
     if std.mem.take(mut r.database) is .Some(db) {
         let last = r.last
         let app = r.app.clone()
         let done = try db.each(r.visits, [.Int(r.last), .Int(r.since), .Int(MOST_AT_ONCE.to_i64())], { row =>
             last = row.int(0)
-            out.push(cue.store.Item { kind: .Web, app: app.clone(), at: row.int(1), url: row.text(2), title: row.text(3), text: row.text(4) })
+            out.push(graft.store.Item { kind: .Web, app: app.clone(), at: row.int(1), url: row.text(2), title: row.text(3), text: row.text(4) })
         })
         r.database = .Some(db)
         r.last = last
@@ -162,16 +162,16 @@ priv fn more(mut r: Reading) -> Vec<cue.store.Item> fails { Error } {
     out
 }
 
-priv fn close(mut r: Reading) { if std.mem.take(mut r.database) is .Some(db) { cue.sqlite.Connection.close(move db) } }
+priv fn close(mut r: Reading) { if std.mem.take(mut r.database) is .Some(db) { graft.sqlite.Connection.close(move db) } }
 
-priv fn prompts(app: str, file: Vec<u8>, since: i64) -> Vec<cue.store.Item> {
-    let out: Vec<cue.store.Item> = []
+priv fn prompts(app: str, file: Vec<u8>, since: i64) -> Vec<graft.store.Item> {
+    let out: Vec<graft.store.Item> = []
     for line in std.text.from_utf8_lossy(file).split("\n") {
         let .Ok(v) = (try std.json.Value.parse(line)) else { continue }
         let .Some(text) = text_of(v, if has(v, "display") { "display" } else { "text" }) else { continue }
         let at = if has(v, "timestamp") { number_of(v, "timestamp") } else { number_of(v, "ts") * 1000 }
         if text.trim().is_empty() || text.starts_with("/") || at <= since { continue }
-        out.push(cue.store.Item { kind: .Prompt, app: app.clone(), title: last_part(text_of(v, "project") ?? ""), text, at })
+        out.push(graft.store.Item { kind: .Prompt, app: app.clone(), title: last_part(text_of(v, "project") ?? ""), text, at })
     }
     out
 }

@@ -1,21 +1,21 @@
-namespace cue.store
+namespace graft.store
 
 const NOW: i64 = 1_798_293_600_000
 const KEY: [u8; 32] = [7; 32]
 
-priv fn ago(hours: i64) -> i64 { NOW - hours * cue.query.HOUR }
+priv fn ago(hours: i64) -> i64 { NOW - hours * graft.query.HOUR }
 
 priv fn page(title: str, url: str, text: str, hours: i64) -> Item {
     Item { kind: .Web, app: "zen", title: title.clone(), url: url.clone(), text: text.clone(), at: ago(hours) }
 }
 
 priv fn filled() -> Store needs { std.sys.Fs } fails { Error, regex.Refused } {
-    let s = Store.open("/cue/memory.cue", KEY, cue.privacy.Rules.new()?)?
+    let s = Store.open("/graft/memory.graft", KEY, graft.privacy.Rules.new()?)?
     let _ = s.add_all([
         page("Ana on X: \"keyboard keys flying off\"", "https://x.com/ana/status/1", "Made in Blender", 27),
         page("Écrire un moteur SQLite", "https://blog.example/sqlite", "Les pages et les index B-tree", 30),
         Item { kind: .Prompt, app: "Claude Code", title: "shop", text: "refactor the retention job", at: ago(50) },
-    ], cue.settings.Settings {}, NOW)?
+    ], graft.settings.Settings {}, NOW)?
     s
 }
 
@@ -26,10 +26,10 @@ test "the file is encrypted and opens again" {
         s.save()?
         assert !s.is_changed() && !s.is_outdated()
         Store.close(move s)
-        let bytes = std.text.from_utf8_lossy(std.sys.Fs.read("/cue/memory.cue")?)
+        let bytes = std.text.from_utf8_lossy(std.sys.Fs.read("/graft/memory.graft")?)
         assert !bytes.contains("SQLite format 3") && !bytes.contains("Blender")
-        assert std.sys.Fs.list("/cue")?.len() == 1
-        let again = Store.open("/cue/memory.cue", KEY, cue.privacy.Rules.new()?)?
+        assert std.sys.Fs.list("/graft")?.len() == 1
+        let again = Store.open("/graft/memory.graft", KEY, graft.privacy.Rules.new()?)?
         assert again.count()? == 3
         assert !again.is_changed()
         assert again.frequency("ecrire")? == 1
@@ -42,14 +42,14 @@ test "a wrong key or a damaged file is an error, and the file stays" {
         let s = filled()?
         s.save()?
         Store.close(move s)
-        let good = std.sys.Fs.read("/cue/memory.cue")?
-        assert (try Store.open("/cue/memory.cue", [8; 32], cue.privacy.Rules.new()?)) is .Err(.Unreadable(_))
-        assert std.sys.Fs.read("/cue/memory.cue")? == good
+        let good = std.sys.Fs.read("/graft/memory.graft")?
+        assert (try Store.open("/graft/memory.graft", [8; 32], graft.privacy.Rules.new()?)) is .Err(.Unreadable(_))
+        assert std.sys.Fs.read("/graft/memory.graft")? == good
         let bent = good.clone()
         bent[good.len() / 2] ^= 1
         for bad in [bent, good.slice(0, 1000), []] {
-            std.sys.Fs.write("/cue/memory.cue", bad)?
-            assert (try Store.open("/cue/memory.cue", KEY, cue.privacy.Rules.new()?)) is .Err(.Unreadable(_))
+            std.sys.Fs.write("/graft/memory.graft", bad)?
+            assert (try Store.open("/graft/memory.graft", KEY, graft.privacy.Rules.new()?)) is .Err(.Unreadable(_))
         }
     }
 }
@@ -58,7 +58,7 @@ test "a store sees what another process saved" {
     provide { std.sys.MemFs, std.sys.Random.Live } {
         let s = filled()?
         s.save()?
-        let other = Store.open("/cue/memory.cue", KEY, cue.privacy.Rules.new()?)?
+        let other = Store.open("/graft/memory.graft", KEY, graft.privacy.Rules.new()?)?
         other.clear(NOW)?
         other.save()?
         Store.close(move other)
@@ -73,7 +73,7 @@ test "a store sees what another process saved" {
 test "a revisit keeps the page text and the earlier day" {
     provide { std.sys.MemFs } {
         let s = filled()?
-        assert s.add_all([page("Ana on X", "https://x.com/ana/status/1?utm_source=a", "", 0)], cue.settings.Settings {}, NOW)? == 1
+        assert s.add_all([page("Ana on X", "https://x.com/ana/status/1?utm_source=a", "", 0)], graft.settings.Settings {}, NOW)? == 1
         assert s.count()? == 3
         let found = s.matching(["blender"], ago(28), ago(26), 10)?
         assert found.rows.len() == 1
@@ -85,8 +85,8 @@ test "a revisit keeps the page text and the earlier day" {
 
 test "an older visit fills only what is missing" {
     provide { std.sys.MemFs } {
-        let s = Store.open("/m", KEY, cue.privacy.Rules.new()?)?
-        let _ = s.add_all([page("", "https://a.com/", "body", 1), page("Old", "https://a.com/", "old body", 5)], cue.settings.Settings {}, NOW)?
+        let s = Store.open("/m", KEY, graft.privacy.Rules.new()?)?
+        let _ = s.add_all([page("", "https://a.com/", "body", 1), page("Old", "https://a.com/", "old body", 5)], graft.settings.Settings {}, NOW)?
         let .Some(i) = s.get(1)? else { return }
         assert i.title == "Old" && i.text == "body" && i.last_seen == ago(1)
         Store.close(move s)
@@ -95,8 +95,8 @@ test "an older visit fills only what is missing" {
 
 test "what is excluded is refused" {
     provide { std.sys.MemFs } {
-        let own = cue.settings.Settings { excluded_hosts: ["a.com"], excluded_apps: ["Vault"] }
-        let s = Store.open("/m", KEY, cue.privacy.Rules.new()?)?
+        let own = graft.settings.Settings { excluded_hosts: ["a.com"], excluded_apps: ["Vault"] }
+        let s = Store.open("/m", KEY, graft.privacy.Rules.new()?)?
         assert s.add_all([
             page("x", "https://b.a.com/", "", 0),
             Item { kind: .App, app: "Vault", title: "x", at: NOW },
@@ -113,8 +113,8 @@ test "what is excluded is refused" {
 
 test "long texts are cut between letters and scrubbed first" {
     provide { std.sys.MemFs } {
-        let s = Store.open("/m", KEY, cue.privacy.Rules.new()?)?
-        let _ = s.add_all([page(std.text.repeat("é", 400), "https://b.com/", "password: hunter22 ${std.text.repeat("é ", 5000)}", 0)], cue.settings.Settings {}, NOW)?
+        let s = Store.open("/m", KEY, graft.privacy.Rules.new()?)?
+        let _ = s.add_all([page(std.text.repeat("é", 400), "https://b.com/", "password: hunter22 ${std.text.repeat("é ", 5000)}", 0)], graft.settings.Settings {}, NOW)?
         let .Some(i) = s.get(1)? else { return }
         assert i.title == std.text.repeat("é", 300)
         assert i.text.starts_with("password: [hidden] é") && std.text.count(i.text, "é") == 3991
@@ -136,8 +136,8 @@ test "clear forgets all" {
 
 test "trim drops only what is past the retention" {
     provide { std.sys.MemFs } {
-        let s = Store.open("/m", KEY, cue.privacy.Rules.new()?)?
-        let own = cue.settings.Settings {}
+        let s = Store.open("/m", KEY, graft.privacy.Rules.new()?)?
+        let own = graft.settings.Settings {}
         let _ = s.add_all([page("Old zebra", "https://a.com/old", "", 72), page("New zebra", "https://a.com/new", "", 1)], own, NOW)?
         own.retention_days = 1
         s.trim(own, NOW)?

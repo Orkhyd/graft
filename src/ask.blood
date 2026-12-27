@@ -1,4 +1,4 @@
-namespace cue.ask
+namespace graft.ask
 
 const STEP_NS: u64 = 50_000_000
 const LIMIT_NS: u64 = 45_000_000_000
@@ -31,7 +31,7 @@ pub struct Question {
 pub struct Error { pub why: str }
 
 /// What Claude reads.
-pub fn prompt(q: Question, rules: cue.privacy.Rules) -> str {
+pub fn prompt(q: Question, rules: graft.privacy.Rules) -> str {
     let avoid = ""
     for u in q.unwanted { avoid.push("\n<unwanted>${u.trim()}</unwanted>") }
     if !avoid.is_empty() {
@@ -42,7 +42,7 @@ pub fn prompt(q: Question, rules: cue.privacy.Rules) -> str {
 }
 
 /// The words after the draft. It gives up early when `stop` says so.
-pub fn claude(q: Question, rules: cue.privacy.Rules, stop: () -> bool) -> str needs { std.sys.Process, std.sys.Env } fails { Error } {
+pub fn claude(q: Question, rules: graft.privacy.Rules, stop: () -> bool) -> str needs { std.sys.Process, std.sys.Env } fails { Error } {
     let cmd = std.sys.command("claude.exe")
     for a in ["-p", "--model", q.model.clone(), "--tools", "", "--strict-mcp-config", "--safe-mode", "--no-session-persistence", "--system-prompt"] {
         std.sys.arg(mut cmd, a)
@@ -56,8 +56,8 @@ pub fn claude(q: Question, rules: cue.privacy.Rules, stop: () -> bool) -> str ne
     }
     let output = try { answered(cmd, prompt(q, rules), stop)? } catch { std.sys.IoError { .. } => fail Error { why: "Claude Code could not be started." } }
     let .Some(done) = output else { fail Error { why: "Claude took too long." } }
-    if done.status is .Code(0) { return cue.prompt.continuation(q.draft, done.stdout) }
-    fail Error { why: "Claude: ${cue.prompt.one_line(done.stdout)}" }
+    if done.status is .Code(0) { return graft.prompt.continuation(q.draft, done.stdout) }
+    fail Error { why: "Claude: ${graft.prompt.one_line(done.stdout)}" }
 }
 
 priv fn answered(cmd: std.sys.Command, input: str, stop: () -> bool) -> Option<std.sys.Output> needs { std.sys.Process } fails { std.sys.IoError } {

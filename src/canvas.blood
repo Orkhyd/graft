@@ -1,4 +1,4 @@
-namespace cue.canvas
+namespace graft.canvas
 
 pub shareable extern service Direct {
     fn drawing(kind: u32, id: u64, details: u64, out: u64) -> i32 = "D2D1CreateFactory";
@@ -36,7 +36,7 @@ pub fn Color.from_windows(c: u32) -> Color {
     Color { r: (c & 0xFF).to_f32() / 255.0, g: ((c >> 8) & 0xFF).to_f32() / 255.0, b: ((c >> 16) & 0xFF).to_f32() / 255.0 }
 }
 
-const DRAWING: cue.com.Guid = cue.com.Guid { a: 0x06152247, b: 0x6f50, c: 0x465a, d: [0x92, 0x45, 0x11, 0x8b, 0xfd, 0x3b, 0x60, 0x07] }
+const DRAWING: graft.com.Guid = graft.com.Guid { a: 0x06152247, b: 0x6f50, c: 0x465a, d: [0x92, 0x45, 0x11, 0x8b, 0xfd, 0x3b, 0x60, 0x07] }
 
 const FACTORY_TARGET: u64 = 16
 const TARGET_BRUSH: u64 = 8
@@ -80,112 +80,112 @@ pub struct Canvas {
 struct Round { area: Box, x: f32, y: f32 }
 
 /// A canvas for `window`, or nothing when Windows has no Direct2D.
-pub fn Canvas.new(window: u64) -> Option<Canvas> needs { Direct, cue.com.Ole, std.Unsafe } {
-    let notes = cue.com.Ole.alloc(NOTES_BYTES)
+pub fn Canvas.new(window: u64) -> Option<Canvas> needs { Direct, graft.com.Ole, std.Unsafe } {
+    let notes = graft.com.Ole.alloc(NOTES_BYTES)
     let dc = Direct.memory_dc(0)
     if notes == 0 || dc == 0 { return .None }
-    cue.win.put(notes, DRAWING)
-    cue.win.put<u64>(notes + 16, 0)
+    graft.win.put(notes, DRAWING)
+    graft.win.put<u64>(notes + 16, 0)
     if Direct.drawing(0, notes, 0, notes + 16) < 0 { return .None }
-    let factory = cue.win.take<u64>(notes + 16)
-    defer cue.com.release(factory)
-    cue.win.put<u64>(notes, SOFTWARE | (BGRA << 32))
-    cue.win.put<u32>(notes + 8, PREMULTIPLIED)
-    cue.win.put<f32>(notes + 12, 96.0)
-    cue.win.put<f32>(notes + 16, 96.0)
-    cue.win.put<u64>(notes + 20, 0)
-    let target = (try cue.com.object_from(factory, FACTORY_TARGET, [.Word(notes)])).ok() ?? 0
+    let factory = graft.win.take<u64>(notes + 16)
+    defer graft.com.release(factory)
+    graft.win.put<u64>(notes, SOFTWARE | (BGRA << 32))
+    graft.win.put<u32>(notes + 8, PREMULTIPLIED)
+    graft.win.put<f32>(notes + 12, 96.0)
+    graft.win.put<f32>(notes + 16, 96.0)
+    graft.win.put<u64>(notes + 20, 0)
+    let target = (try graft.com.object_from(factory, FACTORY_TARGET, [.Word(notes)])).ok() ?? 0
     if target == 0 { return .None }
-    cue.com.tell(target, TARGET_SMOOTH_TEXT, [.Int(GREY_TEXT)])
-    cue.win.put(notes, INK)
-    let brush = (try cue.com.object_from(target, TARGET_BRUSH, [.Word(notes), .Word(0)])).ok() ?? 0
+    graft.com.tell(target, TARGET_SMOOTH_TEXT, [.Int(GREY_TEXT)])
+    graft.win.put(notes, INK)
+    let brush = (try graft.com.object_from(target, TARGET_BRUSH, [.Word(notes), .Word(0)])).ok() ?? 0
     if brush == 0 { return .None }
     .Some(Canvas { window, target, brush, dc, notes })
 }
 
 /// A bitmap whose pixels, four bytes each from the top left, are at `bits`. It is `0` on failure.
-pub fn picture(dc: u64, width: i32, height: i32, mut bits: u64) -> u64 needs { Direct, cue.com.Ole, std.Unsafe } {
-    let header = cue.com.Ole.alloc(40)
+pub fn picture(dc: u64, width: i32, height: i32, mut bits: u64) -> u64 needs { Direct, graft.com.Ole, std.Unsafe } {
+    let header = graft.com.Ole.alloc(40)
     if header == 0 { return 0 }
-    defer cue.com.Ole.free(header)
-    for i in 0..5u64 { cue.win.put<u64>(header + i * 8, 0) }
-    cue.win.put<u32>(header, 40)
-    cue.win.put<i32>(header + 4, width)
-    cue.win.put<i32>(header + 8, -height)
-    cue.win.put<u32>(header + 12, 1 | (32 << 16))
+    defer graft.com.Ole.free(header)
+    for i in 0..5u64 { graft.win.put<u64>(header + i * 8, 0) }
+    graft.win.put<u32>(header, 40)
+    graft.win.put<i32>(header + 4, width)
+    graft.win.put<i32>(header + 8, -height)
+    graft.win.put<u32>(header + 12, 1 | (32 << 16))
     Direct.bitmap(dc, header, 0, mut bits, 0, 0)
 }
 
 /// Starts an empty picture of this size. Draw, then `show` it.
-pub fn Canvas.begin(mut c: Canvas, width: i32, height: i32) -> bool needs { Direct, cue.win.Gdi, cue.com.Ole, std.Unsafe } {
+pub fn Canvas.begin(mut c: Canvas, width: i32, height: i32) -> bool needs { Direct, graft.win.Gdi, graft.com.Ole, std.Unsafe } {
     if width != c.width || height != c.height {
         let bits: u64 = 0
         let bitmap = picture(c.dc, width, height, mut bits)
         if bitmap == 0 { return false }
-        cue.win.Gdi.select(c.dc, bitmap)
-        if c.bitmap != 0 { cue.win.Gdi.delete(c.bitmap) }
+        graft.win.Gdi.select(c.dc, bitmap)
+        if c.bitmap != 0 { graft.win.Gdi.delete(c.bitmap) }
         c.bitmap = bitmap
         c.bits = bits
         c.width = width
         c.height = height
     }
-    cue.win.put(c.notes, cue.win.Rect { left: 0, top: 0, right: width, bottom: height })
-    if (try cue.com.call(c.target, TARGET_BIND, [.Word(c.dc), .Word(c.notes)])).ok().is_none() { return false }
-    cue.com.tell(c.target, TARGET_BEGIN, [])
+    graft.win.put(c.notes, graft.win.Rect { left: 0, top: 0, right: width, bottom: height })
+    if (try graft.com.call(c.target, TARGET_BIND, [.Word(c.dc), .Word(c.notes)])).ok().is_none() { return false }
+    graft.com.tell(c.target, TARGET_BEGIN, [])
     c.shift(0.0, 0.0, 1.0)
-    cue.win.put(c.notes, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 })
-    cue.com.tell(c.target, TARGET_CLEAR, [.Word(c.notes)])
+    graft.win.put(c.notes, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 })
+    graft.com.tell(c.target, TARGET_CLEAR, [.Word(c.notes)])
     true
 }
 
-pub fn Canvas.end(c: Canvas) needs { cue.com.Ole, std.Unsafe } { cue.com.tell(c.target, TARGET_END, [.Word(0), .Word(0)]) }
+pub fn Canvas.end(c: Canvas) needs { graft.com.Ole, std.Unsafe } { graft.com.tell(c.target, TARGET_END, [.Word(0), .Word(0)]) }
 
 /// Puts the picture on the screen with its top left corner at `x`, `y`.
 pub fn Canvas.show(c: Canvas, x: i32, y: i32, alpha: f32) needs { Direct, std.Unsafe } {
     let seen = (std.f32.clamp(alpha, 0.0, 1.0) * 255.0).to_u32()
-    cue.win.put(c.notes, cue.win.Rect { left: x, top: y, right: c.width, bottom: c.height })
-    cue.win.put<u64>(c.notes + 16, 0)
-    cue.win.put<u32>(c.notes + 24, BLEND_ALPHA | (seen << 16))
+    graft.win.put(c.notes, graft.win.Rect { left: x, top: y, right: c.width, bottom: c.height })
+    graft.win.put<u64>(c.notes + 16, 0)
+    graft.win.put<u32>(c.notes + 24, BLEND_ALPHA | (seen << 16))
     let _ = Direct.present(c.window, 0, c.notes, c.notes + 8, c.dc, c.notes + 16, 0, c.notes + 24, 2)
 }
 
-priv fn ink(c: Canvas, color: Color) needs { cue.com.Ole, std.Unsafe } {
-    cue.win.put(c.notes + 64, color)
-    cue.com.tell(c.brush, BRUSH_COLOR, [.Word(c.notes + 64)])
+priv fn ink(c: Canvas, color: Color) needs { graft.com.Ole, std.Unsafe } {
+    graft.win.put(c.notes + 64, color)
+    graft.com.tell(c.brush, BRUSH_COLOR, [.Word(c.notes + 64)])
 }
 
 /// What is drawn next is moved, and grown around the origin first.
-pub fn Canvas.shift(c: Canvas, x: f32, y: f32, zoom: f32) needs { cue.com.Ole, std.Unsafe } {
+pub fn Canvas.shift(c: Canvas, x: f32, y: f32, zoom: f32) needs { graft.com.Ole, std.Unsafe } {
     let all: [f32; 6] = [zoom, 0.0, 0.0, zoom, x, y]
-    for i in 0..6u64 { cue.win.put<f32>(c.notes + i * 4, all[i]) }
-    cue.com.tell(c.target, TARGET_MOVE, [.Word(c.notes)])
+    for i in 0..6u64 { graft.win.put<f32>(c.notes + i * 4, all[i]) }
+    graft.com.tell(c.target, TARGET_MOVE, [.Word(c.notes)])
 }
 
-pub fn Canvas.fill(c: Canvas, area: Box, corner: f32, color: Color) needs { cue.com.Ole, std.Unsafe } {
+pub fn Canvas.fill(c: Canvas, area: Box, corner: f32, color: Color) needs { graft.com.Ole, std.Unsafe } {
     ink(c, color)
-    cue.win.put(c.notes, Round { area, x: corner, y: corner })
-    cue.com.tell(c.target, TARGET_FILL_ROUND, [.Word(c.notes), .Word(c.brush)])
+    graft.win.put(c.notes, Round { area, x: corner, y: corner })
+    graft.com.tell(c.target, TARGET_FILL_ROUND, [.Word(c.notes), .Word(c.brush)])
 }
 
 /// A line one pixel wide just inside `area`.
-pub fn Canvas.outline(c: Canvas, area: Box, corner: f32, color: Color, thick: f32) needs { cue.com.Ole, std.Unsafe } {
+pub fn Canvas.outline(c: Canvas, area: Box, corner: f32, color: Color, thick: f32) needs { graft.com.Ole, std.Unsafe } {
     ink(c, color)
     let in_by = thick / 2.0
-    cue.win.put(c.notes, Round { area: Box { left: area.left + in_by, top: area.top + in_by, right: area.right - in_by, bottom: area.bottom - in_by }, x: corner, y: corner })
-    cue.com.tell(c.target, TARGET_LINE_ROUND, [.Word(c.notes), .Word(c.brush), .Real(thick), .Word(0)])
+    graft.win.put(c.notes, Round { area: Box { left: area.left + in_by, top: area.top + in_by, right: area.right - in_by, bottom: area.bottom - in_by }, x: corner, y: corner })
+    graft.com.tell(c.target, TARGET_LINE_ROUND, [.Word(c.notes), .Word(c.brush), .Real(thick), .Word(0)])
 }
 
-pub fn Canvas.clip(c: Canvas, area: Box) needs { cue.com.Ole, std.Unsafe } {
-    cue.win.put(c.notes, area)
-    cue.com.tell(c.target, TARGET_CLIP, [.Word(c.notes), .Int(1)])
+pub fn Canvas.clip(c: Canvas, area: Box) needs { graft.com.Ole, std.Unsafe } {
+    graft.win.put(c.notes, area)
+    graft.com.tell(c.target, TARGET_CLIP, [.Word(c.notes), .Int(1)])
 }
 
-pub fn Canvas.unclip(c: Canvas) needs { cue.com.Ole, std.Unsafe } { cue.com.tell(c.target, TARGET_UNCLIP, []) }
+pub fn Canvas.unclip(c: Canvas) needs { graft.com.Ole, std.Unsafe } { graft.com.tell(c.target, TARGET_UNCLIP, []) }
 
-pub fn Canvas.text(c: Canvas, words: cue.letters.Laid, x: f32, y: f32, color: Color) needs { cue.com.Ole, std.Unsafe } {
+pub fn Canvas.text(c: Canvas, words: graft.letters.Laid, x: f32, y: f32, color: Color) needs { graft.com.Ole, std.Unsafe } {
     ink(c, color)
-    cue.win.put<f32>(c.notes, x)
-    cue.win.put<f32>(c.notes + 4, y)
-    let place = cue.win.take<u64>(c.notes)
-    cue.com.tell(c.target, TARGET_LAYOUT, [.Word(place), .Word(words.layout), .Word(c.brush), .Int(DRAW_COLOR_FONT)])
+    graft.win.put<f32>(c.notes, x)
+    graft.win.put<f32>(c.notes + 4, y)
+    let place = graft.win.take<u64>(c.notes)
+    graft.com.tell(c.target, TARGET_LAYOUT, [.Word(place), .Word(words.layout), .Word(c.brush), .Int(DRAW_COLOR_FONT)])
 }

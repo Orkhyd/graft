@@ -1,4 +1,4 @@
-namespace cue.note
+namespace graft.note
 
 /// What the thread that reads and asks tells the thread that shows.
 @derive(Copy)
@@ -7,55 +7,55 @@ pub enum Kind { Busy, Suggest, Offer { choices: u64 }, Say { lasts: i64 }, Hide 
 pub struct Note {
     pub ticket: u64
     pub kind: Kind
-    pub near: cue.win.Rect
-    pub caret: Option<cue.ghost.Caret> = .None
+    pub near: graft.win.Rect
+    pub caret: Option<graft.ghost.Caret> = .None
     pub text: str = ""
     pub detail: str = ""
     pub count: str = ""
     /// What is typed when it is taken, if that is more than `text`.
     pub whole: str = ""
-    /// How much the user had typed when Cue looked.
+    /// How much the user had typed when Graft looked.
     pub typed: Option<u64> = .None
 }
 
 @derive(Copy)
-struct Look { area: cue.canvas.Box, x: f32, top: f32, height: f32, base: Option<f32>, weight: u32, italic: bool, size: f32, line: f32, ink: Option<cue.canvas.Color>, back: cue.canvas.Color, scale: f32 }
+struct Look { area: graft.canvas.Box, x: f32, top: f32, height: f32, base: Option<f32>, weight: u32, italic: bool, size: f32, line: f32, ink: Option<graft.canvas.Color>, back: graft.canvas.Color, scale: f32 }
 
 @derive(Copy)
-struct Flat { ticket: u64, kind: Kind, near: cue.win.Rect, look: Option<Look>, family: u64, text: u64, detail: u64, count: u64, whole: u64, typed: Option<u64> }
+struct Flat { ticket: u64, kind: Kind, near: graft.win.Rect, look: Option<Look>, family: u64, text: u64, detail: u64, count: u64, whole: u64, typed: Option<u64> }
 
 /// Sends the note to `window`, which must `take` it.
-pub fn Note.post(n: Note, window: u64, message: u32) needs { cue.win.User, cue.com.Ole, std.Unsafe } {
-    let at = cue.com.Ole.alloc(std.mem.size_of<Flat>())
+pub fn Note.post(n: Note, window: u64, message: u32) needs { graft.win.User, graft.com.Ole, std.Unsafe } {
+    let at = graft.com.Ole.alloc(std.mem.size_of<Flat>())
     if at == 0 { return }
     let look: Option<Look> = if n.caret is .Some(c) {
         .Some(Look { area: c.area, x: c.x, top: c.top, height: c.height, base: c.base, weight: c.face.weight, italic: c.face.italic, size: c.size, line: c.line, ink: c.ink, back: c.back, scale: c.scale })
     } else { .None }
     let family = if n.caret is .Some(c) { c.face.family.clone() } else { "" }
-    let flat = Flat { ticket: n.ticket, kind: n.kind, near: n.near, look, family: cue.win.wide(family), text: cue.win.wide(n.text), detail: cue.win.wide(n.detail), count: cue.win.wide(n.count), whole: cue.win.wide(n.whole), typed: n.typed }
-    cue.win.put(at, flat)
-    if cue.win.User.post(window, message, 0, at) == 0 { let _ = taken(at) }
+    let flat = Flat { ticket: n.ticket, kind: n.kind, near: n.near, look, family: graft.win.wide(family), text: graft.win.wide(n.text), detail: graft.win.wide(n.detail), count: graft.win.wide(n.count), whole: graft.win.wide(n.whole), typed: n.typed }
+    graft.win.put(at, flat)
+    if graft.win.User.post(window, message, 0, at) == 0 { let _ = taken(at) }
 }
 
 /// The note at `at`, whose memory is given back.
-pub fn taken(at: u64) -> Note needs { cue.com.Ole, std.Unsafe } {
-    let flat = cue.win.take<Flat>(at)
-    cue.com.Ole.free(at)
+pub fn taken(at: u64) -> Note needs { graft.com.Ole, std.Unsafe } {
+    let flat = graft.win.take<Flat>(at)
+    graft.com.Ole.free(at)
     let family = words(flat.family)
-    let caret: Option<cue.ghost.Caret> = if flat.look is .Some(k) {
-        .Some(cue.ghost.Caret { area: k.area, x: k.x, top: k.top, height: k.height, base: k.base, face: cue.letters.Face { family, weight: k.weight, italic: k.italic }, size: k.size, line: k.line, ink: k.ink, back: k.back, scale: k.scale })
+    let caret: Option<graft.ghost.Caret> = if flat.look is .Some(k) {
+        .Some(graft.ghost.Caret { area: k.area, x: k.x, top: k.top, height: k.height, base: k.base, face: graft.letters.Face { family, weight: k.weight, italic: k.italic }, size: k.size, line: k.line, ink: k.ink, back: k.back, scale: k.scale })
     } else { .None }
     Note { ticket: flat.ticket, kind: flat.kind, near: flat.near, caret, text: words(flat.text), detail: words(flat.detail), count: words(flat.count), whole: words(flat.whole), typed: flat.typed }
 }
 
-priv fn words(at: u64) -> str needs { cue.com.Ole, std.Unsafe } {
+priv fn words(at: u64) -> str needs { graft.com.Ole, std.Unsafe } {
     if at == 0 { return "" }
     let units: Vec<u16> = []
     let from = at
-    while cue.win.take<u16>(from) != 0 {
-        units.push(cue.win.take<u16>(from))
+    while graft.win.take<u16>(from) != 0 {
+        units.push(graft.win.take<u16>(from))
         from += 2
     }
-    cue.com.Ole.free(at)
+    graft.com.Ole.free(at)
     std.sys.utf16_to_utf8(units) ?? ""
 }

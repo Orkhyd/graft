@@ -1,8 +1,8 @@
-namespace cue.commands
+namespace graft.commands
 
-pub const MEMORY_FILE: str = "memory.cue"
+pub const MEMORY_FILE: str = "memory.graft"
 pub const SETTINGS_FILE: str = "settings.json"
-const USAGE: str = "cue mcp | import | search <words> | offer <prompt> | stats | clear --yes"
+const USAGE: str = "graft mcp | import | search <words> | offer <prompt> | stats | clear --yes"
 const MOST_RESULTS: u64 = 8
 
 priv struct Failure { why: str }
@@ -32,42 +32,42 @@ pub fn run(args: Vec<str>, home: str, key: [u8; 32]) -> u8 needs { std.sys.Fs, s
 }
 
 /// The time, with the time zone of this PC.
-pub fn now() -> cue.query.Now needs { std.sys.Clock } {
+pub fn now() -> graft.query.Now needs { std.sys.Clock } {
     let at = std.sys.Clock.wall()
-    cue.query.Now { ms: std.i64.div_floor(at.ns, 1_000_000), offset_minutes: (std.sys.Clock.zone_offset(at) ?? 0) / 60 }
+    graft.query.Now { ms: std.i64.div_floor(at.ns, 1_000_000), offset_minutes: (std.sys.Clock.zone_offset(at) ?? 0) / 60 }
 }
 
 /// The settings in `home`. A first start writes the defaults there.
-pub fn settings(home: str) -> cue.settings.Settings needs { std.sys.Fs } fails { cue.settings.Error } {
+pub fn settings(home: str) -> graft.settings.Settings needs { std.sys.Fs } fails { graft.settings.Error } {
     let path = std.path.join(home, SETTINGS_FILE)
     try {
         if !std.sys.Fs.exists(path)? {
             std.sys.Fs.make_dir_all(home)?
-            std.sys.Fs.write_atomic(path, std.bytes.of_str(cue.settings.default_text()).view_of())?
+            std.sys.Fs.write_atomic(path, std.bytes.of_str(graft.settings.default_text()).view_of())?
         }
-        cue.settings.parse(std.text.from_utf8_lossy(std.sys.Fs.read(path)?))?
+        graft.settings.parse(std.text.from_utf8_lossy(std.sys.Fs.read(path)?))?
     } catch {
-        std.sys.IoError { path, kind } => fail cue.settings.Error { why: "$path: $kind" },
-        cue.settings.Error { why } => fail cue.settings.Error { why: "$path: $why" },
+        std.sys.IoError { path, kind } => fail graft.settings.Error { why: "$path: $kind" },
+        graft.settings.Error { why } => fail graft.settings.Error { why: "$path: $why" },
     }
 }
 
 priv fn started(args: Vec<str>, home: str, key: [u8; 32]) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { Failure } {
     try {
         let own = settings(home)?
-        let store = cue.store.Store.open(std.path.join(home, MEMORY_FILE), key, cue.privacy.Rules.new()?)?
-        defer cue.store.Store.close(move store)
+        let store = graft.store.Store.open(std.path.join(home, MEMORY_FILE), key, graft.privacy.Rules.new()?)?
+        defer graft.store.Store.close(move store)
         carried_out(args, home, mut store, own)?
         0
     } catch {
-        cue.settings.Error { why } => fail Failure { why },
+        graft.settings.Error { why } => fail Failure { why },
         std.sys.IoError { path, kind } => fail Failure { why: "$path: $kind" },
         regex.Refused { why, .. } => fail Failure { why },
         e => fail Failure { why: e.text() },
     }
 }
 
-priv fn carried_out(args: Vec<str>, home: str, mut store: cue.store.Store, own: cue.settings.Settings) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { cue.store.Error, std.sys.IoError, regex.Refused } {
+priv fn carried_out(args: Vec<str>, home: str, mut store: graft.store.Store, own: graft.settings.Settings) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { graft.store.Error, std.sys.IoError, regex.Refused } {
     let name = args[0].clone()
     let rest = std.text.join(args.slice(1, args.len()), " ")
     let at = now()
@@ -82,27 +82,27 @@ priv fn carried_out(args: Vec<str>, home: str, mut store: cue.store.Store, own: 
         return std.sys.Stdio.write_out("Everything is forgotten.\n")?
     }
     if name == "import" {
-        let import = cue.importers.Import.new(own)
+        let import = graft.importers.Import.new(own)
         while import.step(mut store, own, at.ms)? {}
         store.save()?
         for line in import.report { std.sys.Stdio.write_out("$line\n")? }
         return std.sys.Stdio.write_out("${store.count()?} items stored\n")?
     }
-    let parser = cue.query.Parser.new()?
+    let parser = graft.query.Parser.new()?
     if name == "search" {
-        for hit in cue.search.run(mut store, parser.free(rest, at), own, at.ms, MOST_RESULTS)? {
+        for hit in graft.search.run(mut store, parser.free(rest, at), own, at.ms, MOST_RESULTS)? {
             std.sys.Stdio.write_out("${std.text.fmt_f64_fixed(hit.score, 2)}  ${hit.item.title}\n      ${hit.item.url}\n")?
         }
         return
     }
-    let found = cue.search.offer(mut store, parser, rest, own, at)?
-    let line = if found is .Some(hit) { "${std.text.fmt_f64_fixed(hit.score, 2)} ${cue.search.insertion(hit.item)}" } else { "(silent)" }
+    let found = graft.search.offer(mut store, parser, rest, own, at)?
+    let line = if found is .Some(hit) { "${std.text.fmt_f64_fixed(hit.score, 2)} ${graft.search.insertion(hit.item)}" } else { "(silent)" }
     std.sys.Stdio.write_out("$line\n")?
 }
 
-/// Answers an agent until its input ends. It changes nothing, and reads the file again when Cue saved it.
-priv fn serve(mut store: cue.store.Store, own: cue.settings.Settings) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { cue.store.Error, std.sys.IoError, regex.Refused } {
-    let parser = cue.query.Parser.new()?
+/// Answers an agent until its input ends. It changes nothing, and reads the file again when Graft saved it.
+priv fn serve(mut store: graft.store.Store, own: graft.settings.Settings) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { graft.store.Error, std.sys.IoError, regex.Refused } {
+    let parser = graft.query.Parser.new()?
     let input = std.bytes.Bytes.new()
     while std.sys.Stdio.read_in(mut input)? > 0 {
         let lines = std.bytes.Bytes.into_vec(std.mem.replace(mut input, std.bytes.Bytes.new()))
@@ -113,7 +113,7 @@ priv fn serve(mut store: cue.store.Store, own: cue.settings.Settings) needs { st
             from = i + 1
             if line.is_empty() { continue }
             if store.is_outdated() { store.reload()? }
-            if cue.mcp.reply(mut store, parser, own, line, now()) is .Some(answer) { std.sys.Stdio.write_out("$answer\n")? }
+            if graft.mcp.reply(mut store, parser, own, line, now()) is .Some(answer) { std.sys.Stdio.write_out("$answer\n")? }
         }
         input.push_bytes(lines.view_of()[from..lines.len()])
     }

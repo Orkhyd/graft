@@ -1,10 +1,10 @@
-namespace cue.letters
+namespace graft.letters
 
 /// A font as an app names it.
 @derive(Eq)
 pub struct Face { pub family: str, pub weight: u32 = 400, pub italic: bool = false }
 
-/// DirectWrite, with the font that comes with Cue.
+/// DirectWrite, with the font that comes with Graft.
 @derive(Copy)
 pub struct Letters {
     priv factory: u64
@@ -19,9 +19,9 @@ pub struct Laid { pub layout: u64, pub width: f32, pub height: f32, pub lines: u
 @derive(Copy)
 pub struct Line { pub units: u32, pub height: f32, pub baseline: f32 }
 
-const FACTORY: cue.com.Guid = cue.com.Guid { a: 0x9a1b41c3, b: 0xd3bb, c: 0x466a, d: [0x87, 0xfc, 0xfe, 0x67, 0x55, 0x6a, 0x3b, 0x65] }
-const FONT_FILES: cue.com.Guid = cue.com.Guid { a: 0x3ff7715f, b: 0x3cdc, c: 0x4dc6, d: [0x9b, 0x72, 0xec, 0x56, 0x21, 0xdc, 0xca, 0xfd] }
-const SPACING: cue.com.Guid = cue.com.Guid { a: 0x9064d822, b: 0x80a7, c: 0x465c, d: [0xa9, 0x86, 0xdf, 0x65, 0xf7, 0x8b, 0x8f, 0xeb] }
+const FACTORY: graft.com.Guid = graft.com.Guid { a: 0x9a1b41c3, b: 0xd3bb, c: 0x466a, d: [0x87, 0xfc, 0xfe, 0x67, 0x55, 0x6a, 0x3b, 0x65] }
+const FONT_FILES: graft.com.Guid = graft.com.Guid { a: 0x3ff7715f, b: 0x3cdc, c: 0x4dc6, d: [0x9b, 0x72, 0xec, 0x56, 0x21, 0xdc, 0xca, 0xfd] }
+const SPACING: graft.com.Guid = graft.com.Guid { a: 0x9064d822, b: 0x80a7, c: 0x465c, d: [0xa9, 0x86, 0xdf, 0x65, 0xf7, 0x8b, 0x8f, 0xeb] }
 
 const FACTORY_INSTALLED: u64 = 3
 const FACTORY_FILE: u64 = 7
@@ -42,33 +42,33 @@ const LAYOUT_PLACE: u64 = 65
 const LAYOUT_CHARACTER_SPACING: u64 = 69
 
 /// Windows' own text service, with the font file `own` added. Nothing if Windows is too old.
-pub fn Letters.new(own: str) -> Option<Letters> needs { cue.canvas.Direct, cue.com.Ole, std.Unsafe } {
-    let at = cue.com.Ole.alloc(24)
+pub fn Letters.new(own: str) -> Option<Letters> needs { graft.canvas.Direct, graft.com.Ole, std.Unsafe } {
+    let at = graft.com.Ole.alloc(24)
     if at == 0 { return .None }
-    defer cue.com.Ole.free(at)
-    cue.win.put(at, FACTORY)
-    cue.win.put<u64>(at + 16, 0)
-    if cue.canvas.Direct.lettering(0, at, at + 16) < 0 { return .None }
-    let factory = cue.win.take<u64>(at + 16)
-    cue.com.tell(factory, FACTORY_INSTALLED, [.Word(at + 16), .Int(0)])
-    .Some(Letters { factory, installed: cue.win.take<u64>(at + 16), own: (try collection(factory, own)).ok() ?? 0 })
+    defer graft.com.Ole.free(at)
+    graft.win.put(at, FACTORY)
+    graft.win.put<u64>(at + 16, 0)
+    if graft.canvas.Direct.lettering(0, at, at + 16) < 0 { return .None }
+    let factory = graft.win.take<u64>(at + 16)
+    graft.com.tell(factory, FACTORY_INSTALLED, [.Word(at + 16), .Int(0)])
+    .Some(Letters { factory, installed: graft.win.take<u64>(at + 16), own: (try collection(factory, own)).ok() ?? 0 })
 }
 
-priv fn collection(factory: u64, path: str) -> u64 needs { cue.com.Ole, std.Unsafe } fails { cue.com.Error } {
-    let name = cue.win.wide(path)
-    if name == 0 { fail cue.com.Error.OutOfMemory }
-    defer cue.com.Ole.free(name)
-    let file = cue.com.object_from(factory, FACTORY_FILE, [.Word(name), .Word(0)])?
-    defer cue.com.release(file)
-    let plain = cue.com.object_from(factory, FACTORY_FONT_SET, [])?
-    defer cue.com.release(plain)
-    let files = cue.com.as_other(plain, FONT_FILES)
+priv fn collection(factory: u64, path: str) -> u64 needs { graft.com.Ole, std.Unsafe } fails { graft.com.Error } {
+    let name = graft.win.wide(path)
+    if name == 0 { fail graft.com.Error.OutOfMemory }
+    defer graft.com.Ole.free(name)
+    let file = graft.com.object_from(factory, FACTORY_FILE, [.Word(name), .Word(0)])?
+    defer graft.com.release(file)
+    let plain = graft.com.object_from(factory, FACTORY_FONT_SET, [])?
+    defer graft.com.release(plain)
+    let files = graft.com.as_other(plain, FONT_FILES)
     if files == 0 { return 0 }
-    defer cue.com.release(files)
-    cue.com.call(files, SET_FILE, [.Word(file)])?
-    let fonts = cue.com.object_from(files, SET_DONE, [])?
-    defer cue.com.release(fonts)
-    cue.com.object_from(factory, FACTORY_COLLECTION, [.Word(fonts)])?
+    defer graft.com.release(files)
+    graft.com.call(files, SET_FILE, [.Word(file)])?
+    let fonts = graft.com.object_from(files, SET_DONE, [])?
+    defer graft.com.release(fonts)
+    graft.com.object_from(factory, FACTORY_COLLECTION, [.Word(fonts)])?
 }
 
 /// The families to try, best first: the app's own font, then one of the same kind.
@@ -101,25 +101,25 @@ priv fn has_any(text: str, parts: [str]) -> bool {
 }
 
 /// Tells whether the family at `name` is in `fonts`.
-priv fn has(fonts: u64, name: u64) -> bool needs { cue.com.Ole, std.Unsafe } {
-    let at = cue.com.Ole.alloc(8)
+priv fn has(fonts: u64, name: u64) -> bool needs { graft.com.Ole, std.Unsafe } {
+    let at = graft.com.Ole.alloc(8)
     if at == 0 || fonts == 0 { return false }
-    defer cue.com.Ole.free(at)
-    cue.win.put<u64>(at, 0)
-    cue.com.tell(fonts, COLLECTION_FIND, [.Word(name), .Word(at), .Word(at + 4)])
-    cue.win.take<u32>(at + 4) != 0
+    defer graft.com.Ole.free(at)
+    graft.win.put<u64>(at, 0)
+    graft.com.tell(fonts, COLLECTION_FIND, [.Word(name), .Word(at), .Word(at + 4)])
+    graft.win.take<u32>(at + 4) != 0
 }
 
-priv fn format(l: Letters, face: Face, size: f32) -> u64 needs { cue.com.Ole, std.Unsafe } fails { cue.com.Error } {
-    let place = cue.win.wide("en-us")
-    defer cue.com.Ole.free(place)
+priv fn format(l: Letters, face: Face, size: f32) -> u64 needs { graft.com.Ole, std.Unsafe } fails { graft.com.Error } {
+    let place = graft.win.wide("en-us")
+    defer graft.com.Ole.free(place)
     for family in families(face.family) {
-        let name = cue.win.wide(family)
-        defer cue.com.Ole.free(name)
+        let name = graft.win.wide(family)
+        defer graft.com.Ole.free(name)
         let fonts = if has(l.own, name) { l.own } else if has(l.installed, name) { l.installed } else { continue }
-        return cue.com.object_from(l.factory, FACTORY_FORMAT, [.Word(name), .Word(fonts), .Int(std.num.clamp(face.weight, 100, 900)), .Int(if face.italic { 2 } else { 0 }), .Int(5), .Real(size), .Word(place)])?
+        return graft.com.object_from(l.factory, FACTORY_FORMAT, [.Word(name), .Word(fonts), .Int(std.num.clamp(face.weight, 100, 900)), .Int(if face.italic { 2 } else { 0 }), .Int(5), .Real(size), .Word(place)])?
     }
-    fail cue.com.Error.OutOfMemory
+    fail graft.com.Error.OutOfMemory
 }
 
 @derive(Copy)
@@ -131,56 +131,56 @@ pub struct Setting {
 }
 
 /// Lays `text` out. With an indent, the text must start with a space, which becomes that wide.
-pub fn Letters.lay(l: Letters, text: str, face: Face, size: f32, setting: Setting) -> Laid needs { cue.com.Ole, std.Unsafe } fails { cue.com.Error } {
+pub fn Letters.lay(l: Letters, text: str, face: Face, size: f32, setting: Setting) -> Laid needs { graft.com.Ole, std.Unsafe } fails { graft.com.Error } {
     let format = format(l, face, size)?
-    defer cue.com.release(format)
-    if setting.line > 0.0 { cue.com.tell(format, FORMAT_SPACING, [.Int(1), .Real(setting.line), .Real(setting.baseline)]) }
+    defer graft.com.release(format)
+    if setting.line > 0.0 { graft.com.tell(format, FORMAT_SPACING, [.Int(1), .Real(setting.line), .Real(setting.baseline)]) }
     let units = std.utf16.utf8_to_utf16(text).len()
-    let words = cue.win.wide(text)
-    if words == 0 { fail cue.com.Error.OutOfMemory }
-    defer cue.com.Ole.free(words)
-    let layout = cue.com.object_from(l.factory, FACTORY_LAYOUT, [.Word(words), .Int(units.to_u32()), .Word(format), .Real(setting.wide), .Real(100000.0)])?
+    let words = graft.win.wide(text)
+    if words == 0 { fail graft.com.Error.OutOfMemory }
+    defer graft.com.Ole.free(words)
+    let layout = graft.com.object_from(l.factory, FACTORY_LAYOUT, [.Word(words), .Int(units.to_u32()), .Word(format), .Real(setting.wide), .Real(100000.0)])?
     if setting.indent > 0.0 {
-        let spaced = cue.com.as_other(layout, SPACING)
+        let spaced = graft.com.as_other(layout, SPACING)
         if spaced != 0 {
-            cue.com.tell(spaced, LAYOUT_CHARACTER_SPACING, [.Real(0.0), .Real(0.0), .Real(setting.indent), .Word(1 << 32)])
-            cue.com.release(spaced)
+            graft.com.tell(spaced, LAYOUT_CHARACTER_SPACING, [.Real(0.0), .Real(0.0), .Real(setting.indent), .Word(1 << 32)])
+            graft.com.release(spaced)
         }
     }
-    let at = cue.com.Ole.alloc(40)
-    if at == 0 { fail cue.com.Error.OutOfMemory }
-    defer cue.com.Ole.free(at)
-    cue.com.call(layout, LAYOUT_SIZE, [.Word(at)])?
-    Laid { layout, width: cue.win.take<f32>(at + 12), height: cue.win.take<f32>(at + 16), lines: cue.win.take<u32>(at + 32) }
+    let at = graft.com.Ole.alloc(40)
+    if at == 0 { fail graft.com.Error.OutOfMemory }
+    defer graft.com.Ole.free(at)
+    graft.com.call(layout, LAYOUT_SIZE, [.Word(at)])?
+    Laid { layout, width: graft.win.take<f32>(at + 12), height: graft.win.take<f32>(at + 16), lines: graft.win.take<u32>(at + 32) }
 }
 
-pub fn Laid.drop(words: Laid) needs { cue.com.Ole, std.Unsafe } { if words.layout != 0 { cue.com.release(words.layout) } }
+pub fn Laid.drop(words: Laid) needs { graft.com.Ole, std.Unsafe } { if words.layout != 0 { graft.com.release(words.layout) } }
 
-pub fn Laid.each_line(words: Laid) -> Vec<Line> needs { cue.com.Ole, std.Unsafe } {
+pub fn Laid.each_line(words: Laid) -> Vec<Line> needs { graft.com.Ole, std.Unsafe } {
     let found: Vec<Line> = []
-    let at = cue.com.Ole.alloc(words.lines.to_u64() * 24 + 8)
+    let at = graft.com.Ole.alloc(words.lines.to_u64() * 24 + 8)
     if at == 0 { return found }
-    defer cue.com.Ole.free(at)
-    cue.com.tell(words.layout, LAYOUT_LINES, [.Word(at + 8), .Int(words.lines), .Word(at)])
+    defer graft.com.Ole.free(at)
+    graft.com.tell(words.layout, LAYOUT_LINES, [.Word(at + 8), .Int(words.lines), .Word(at)])
     for i in 0..words.lines.to_u64() {
         let from = at + 8 + i * 24
-        found.push(Line { units: cue.win.take<u32>(from), height: cue.win.take<f32>(from + 12), baseline: cue.win.take<f32>(from + 16) })
+        found.push(Line { units: graft.win.take<u32>(from), height: graft.win.take<f32>(from + 12), baseline: graft.win.take<f32>(from + 16) })
     }
     found
 }
 
 /// Where the UTF-16 unit number `unit` starts: from the left, and the top of its line.
-pub fn Laid.place(words: Laid, unit: u32) -> (f32, f32) needs { cue.com.Ole, std.Unsafe } {
-    let at = cue.com.Ole.alloc(48)
+pub fn Laid.place(words: Laid, unit: u32) -> (f32, f32) needs { graft.com.Ole, std.Unsafe } {
+    let at = graft.com.Ole.alloc(48)
     if at == 0 { return (0.0, 0.0) }
-    defer cue.com.Ole.free(at)
-    for i in 0..6u64 { cue.win.put<u64>(at + i * 8, 0) }
-    cue.com.tell(words.layout, LAYOUT_PLACE, [.Int(unit), .Int(0), .Word(at), .Word(at + 4), .Word(at + 8)])
-    (cue.win.take<f32>(at), cue.win.take<f32>(at + 4))
+    defer graft.com.Ole.free(at)
+    for i in 0..6u64 { graft.win.put<u64>(at + i * 8, 0) }
+    graft.com.tell(words.layout, LAYOUT_PLACE, [.Int(unit), .Int(0), .Word(at), .Word(at + 4), .Word(at + 8)])
+    (graft.win.take<f32>(at), graft.win.take<f32>(at + 4))
 }
 
 /// How high the letters are for a size of one, and how far down their line they stand.
-pub fn Letters.shape(l: Letters, face: Face) -> (f32, f32) needs { cue.com.Ole, std.Unsafe } {
+pub fn Letters.shape(l: Letters, face: Face) -> (f32, f32) needs { graft.com.Ole, std.Unsafe } {
     let .Some(words) = (try l.lay("x", face, 100.0, Setting {})).ok() else { return (1.3, 1.0) }
     defer words.drop()
     let all = words.each_line()
@@ -189,7 +189,7 @@ pub fn Letters.shape(l: Letters, face: Face) -> (f32, f32) needs { cue.com.Ole, 
 }
 
 /// The size at which `sample` is `width` pixels wide, or `0`.
-pub fn Letters.fit(l: Letters, sample: str, width: f32, face: Face) -> f32 needs { cue.com.Ole, std.Unsafe } {
+pub fn Letters.fit(l: Letters, sample: str, width: f32, face: Face) -> f32 needs { graft.com.Ole, std.Unsafe } {
     let .Some(words) = (try l.lay(sample, face, 100.0, Setting {})).ok() else { return 0.0 }
     defer words.drop()
     if words.width <= 0.0 { 0.0 } else { width / words.width * 100.0 }

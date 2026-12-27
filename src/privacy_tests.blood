@@ -1,4 +1,4 @@
-namespace cue.privacy
+namespace graft.privacy
 
 test "secrets are hidden" {
     let r = Rules.new()?

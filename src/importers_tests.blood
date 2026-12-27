@@ -1,9 +1,9 @@
-namespace cue.importers
+namespace graft.importers
 
 const SEEN: i64 = 1_798_286_400_000
 const NOW: i64 = 1_798_293_600_000
 
-priv fn read(source: Source, since: i64) -> Vec<cue.store.Item> needs { std.sys.Fs } fails { Error } {
+priv fn read(source: Source, since: i64) -> Vec<graft.store.Item> needs { std.sys.Fs } fails { Error } {
     let r = open(source, since)?
     let out = more(mut r)?
     assert more(mut r)?.is_empty()
@@ -11,19 +11,19 @@ priv fn read(source: Source, since: i64) -> Vec<cue.store.Item> needs { std.sys.
     out
 }
 
-priv fn database(script: str) -> Vec<u8> fails { cue.sqlite.Error } {
-    let db = cue.sqlite.Connection.open([])?
+priv fn database(script: str) -> Vec<u8> fails { graft.sqlite.Error } {
+    let db = graft.sqlite.Connection.open([])?
     db.script(script)?
     let image = db.image()?
-    cue.sqlite.Connection.close(move db)
+    graft.sqlite.Connection.close(move db)
     image
 }
 
-priv fn chrome() -> Vec<u8> fails { cue.sqlite.Error } {
+priv fn chrome() -> Vec<u8> fails { graft.sqlite.Error } {
     database("CREATE TABLE urls(id,url,title); CREATE TABLE visits(url,visit_time); INSERT INTO urls VALUES(1,'https://a.com/','A'); INSERT INTO visits VALUES(1,${(SEEN + EPOCH_1601_MS) * 1000 + 7})")?
 }
 
-priv fn zen() -> Vec<u8> fails { cue.sqlite.Error } {
+priv fn zen() -> Vec<u8> fails { graft.sqlite.Error } {
     database("CREATE TABLE moz_places(id,url,title,description); CREATE TABLE moz_historyvisits(place_id,visit_date,visit_type);
         INSERT INTO moz_places VALUES(1,'https://b.com/','B',NULL); INSERT INTO moz_places VALUES(2,'https://b.com/frame',NULL,'text');
         INSERT INTO moz_historyvisits VALUES(1,${SEEN * 1000 + 7},1); INSERT INTO moz_historyvisits VALUES(2,${SEEN * 1000 + 7},8)")?
@@ -71,9 +71,9 @@ test "the folders come from the environment, each once" {
             std.sys.Fs.write(path, [])?
         }
         let found: Vec<str> = []
-        for s in sources(cue.settings.Settings {}) { found.push(s.app.clone()) }
+        for s in sources(graft.settings.Settings {}) { found.push(s.app.clone()) }
         assert found == ["msedge", "zen", "Claude Code", "Codex"]
-        assert sources(cue.settings.Settings { import_browser_history: false }).len() == 2
+        assert sources(graft.settings.Settings { import_browser_history: false }).len() == 2
     }
 }
 
@@ -86,8 +86,8 @@ test "an import goes in steps and remembers where it stopped" {
         let lines = ""
         for i in 0..1200u64 { lines.push("{\"display\":\"prompt number $i\",\"timestamp\":${SEEN + i.to_i64()}}\n") }
         std.sys.Fs.write("/history.jsonl", std.bytes.of_str(lines))?
-        let own = cue.settings.Settings {}
-        let store = cue.store.Store.open("/m", [1; 32], cue.privacy.Rules.new()?)?
+        let own = graft.settings.Settings {}
+        let store = graft.store.Store.open("/m", [1; 32], graft.privacy.Rules.new()?)?
         let first = importing("Codex", .Prompts, "/history.jsonl")
         let steps: u64 = 1
         while first.step(mut store, own, NOW)? { steps += 1 }
@@ -98,18 +98,18 @@ test "an import goes in steps and remembers where it stopped" {
         let second = importing("Codex", .Prompts, "/history.jsonl")
         while second.step(mut store, own, NOW)? {}
         assert second.report == ["Codex: 0 new, 0 kept"]
-        cue.store.Store.close(move store)
+        graft.store.Store.close(move store)
     }
 }
 
 test "what was forgotten does not come back" {
     provide { std.sys.MemFs } {
         std.sys.Fs.write("/History", chrome()?)?
-        let store = cue.store.Store.open("/m", [1; 32], cue.privacy.Rules.new()?)?
+        let store = graft.store.Store.open("/m", [1; 32], graft.privacy.Rules.new()?)?
         store.clear(NOW)?
         let import = importing("chrome", .Chromium, "/History")
-        while import.step(mut store, cue.settings.Settings {}, NOW)? {}
+        while import.step(mut store, graft.settings.Settings {}, NOW)? {}
         assert store.count()? == 0
-        cue.store.Store.close(move store)
+        graft.store.Store.close(move store)
     }
 }

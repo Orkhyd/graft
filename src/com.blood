@@ -1,4 +1,4 @@
-namespace cue.com
+namespace graft.com
 
 pub shareable extern service Ole {
     fn co_initialize(reserved: u64, model: u32) -> i32 = "CoInitializeEx";

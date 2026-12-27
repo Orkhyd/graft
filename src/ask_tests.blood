@@ -1,7 +1,7 @@
-namespace cue.ask
+namespace graft.ask
 
 test "Claude gets the window, the screen, the draft and what was refused" {
-    let .Some(rules) = (try cue.privacy.Rules.new()).ok() else {
+    let .Some(rules) = (try graft.privacy.Rules.new()).ok() else {
         assert false
         return
     }

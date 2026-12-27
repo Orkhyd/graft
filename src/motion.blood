@@ -1,4 +1,4 @@
-namespace cue.motion
+namespace graft.motion
 
 /// How far a movement of `long` milliseconds is, from 0 to 1, slowing down at its end.
 pub fn settled(since: i64, now: i64, long: i64) -> f32 {

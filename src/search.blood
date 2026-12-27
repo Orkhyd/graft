@@ -1,4 +1,4 @@
-namespace cue.search
+namespace graft.search
 
 pub const OFFER_SCORE: f64 = 0.55
 const SURE_SCORE: f64 = 0.85
@@ -20,9 +20,9 @@ const NOT_OWNERS: [str; 19] = [
     "users", "apps", "collections", "trending", "stars", "about", "account", "dashboard", "workspace",
 ]
 
-pub struct Hit { pub item: cue.store.Stored, pub score: f64 }
+pub struct Hit { pub item: graft.store.Stored, pub score: f64 }
 
-pub fn run(mut store: cue.store.Store, q: cue.query.Query, settings: cue.settings.Settings, now_ms: i64, limit: u64) -> Vec<Hit> fails { cue.store.Error } {
+pub fn run(mut store: graft.store.Store, q: graft.query.Query, settings: graft.settings.Settings, now_ms: i64, limit: u64) -> Vec<Hit> fails { graft.store.Error } {
     let hits: Vec<Hit> = []
     if q.terms.is_empty() {
         for item in move store.recent(q.from, q.to, MOST_RECENT)? {
@@ -41,15 +41,15 @@ pub fn run(mut store: cue.store.Store, q: cue.query.Query, settings: cue.setting
     }
     for m in move found.rows {
         if !fits(m.item, q.source, settings) { continue }
-        let title = cue.query.fold(m.item.title)
-        let url = cue.query.fold(m.item.url)
+        let title = graft.query.fold(m.item.title)
+        let url = graft.query.fold(m.item.url)
         let got = 0.0
         for k in 0..weights.len() {
             if starts_a_word(title, q.terms[k]) { got += weights[k] }
             else if starts_a_word(url, q.terms[k]) { got += weights[k] * 0.9 }
             else if (m.words >> k) & 1 == 1 { got += weights[k] * 0.75 }
         }
-        let days = std.num.max(now_ms - m.item.last_seen, 0).to_f64() / cue.query.DAY.to_f64()
+        let days = std.num.max(now_ms - m.item.last_seen, 0).to_f64() / graft.query.DAY.to_f64()
         hits.push(Hit { item: m.item, score: got / whole + 0.08 * std.f64.exp(-days / 7.0) })
     }
     hits.sort_by { a, b => if a.score > b.score { Ordering.Less } else if a.score < b.score { .Greater } else { .Equal } }
@@ -57,17 +57,17 @@ pub fn run(mut store: cue.store.Store, q: cue.query.Query, settings: cue.setting
     hits
 }
 
-pub fn offer(mut store: cue.store.Store, p: cue.query.Parser, draft: str, settings: cue.settings.Settings, now: cue.query.Now) -> Option<Hit> fails { cue.store.Error } {
+pub fn offer(mut store: graft.store.Store, p: graft.query.Parser, draft: str, settings: graft.settings.Settings, now: graft.query.Now) -> Option<Hit> fails { graft.store.Error } {
     for hit in move offers(mut store, p, draft, settings, now)? { return .Some(hit) }
     .None
 }
 
 /// At most five things the end of `draft` may point back to, the best first.
-pub fn offers(mut store: cue.store.Store, p: cue.query.Parser, draft: str, settings: cue.settings.Settings, now: cue.query.Now) -> Vec<Hit> fails { cue.store.Error } {
+pub fn offers(mut store: graft.store.Store, p: graft.query.Parser, draft: str, settings: graft.settings.Settings, now: graft.query.Now) -> Vec<Hit> fails { graft.store.Error } {
     let .Some(q) = p.reference(draft, now) else { return [] }
     let hits = usable(run(mut store, q, settings, now.ms, MOST_HITS)?, q, draft, settings, OFFER_SCORE)
     if hits.is_empty() && q.timed && q.terms.len() > 1 {
-        let ever = cue.query.Query { terms: q.terms.clone(), source: q.source, from: 0, to: now.ms + cue.query.HOUR, timed: false }
+        let ever = graft.query.Query { terms: q.terms.clone(), source: q.source, from: 0, to: now.ms + graft.query.HOUR, timed: false }
         hits = usable(run(mut store, ever, settings, now.ms, MOST_HITS)?, ever, draft, settings, SURE_SCORE)
     }
     if q.source is .Repo | .Site { hits = main_pages(hits) }
@@ -80,7 +80,7 @@ pub fn offers(mut store: cue.store.Store, p: cue.query.Parser, draft: str, setti
     out
 }
 
-priv fn usable(move hits: Vec<Hit>, q: cue.query.Query, draft: str, settings: cue.settings.Settings, least: f64) -> Vec<Hit> {
+priv fn usable(move hits: Vec<Hit>, q: graft.query.Query, draft: str, settings: graft.settings.Settings, least: f64) -> Vec<Hit> {
     let out: Vec<Hit> = []
     for hit in move hits {
         let url = hit.item.url.clone()
@@ -91,21 +91,21 @@ priv fn usable(move hits: Vec<Hit>, q: cue.query.Query, draft: str, settings: cu
     out
 }
 
-priv fn fits(i: cue.store.Stored, source: cue.query.Source, settings: cue.settings.Settings) -> bool {
+priv fn fits(i: graft.store.Stored, source: graft.query.Source, settings: graft.settings.Settings) -> bool {
     let at = host(i.url)
     match source {
         .Tweet => on(at, TWEETS),
         .Video => on(at, VIDEOS),
         .Mail => on(at, MAILS) || std.text.lower(i.app) == "outlook" || i.app == "olk",
         .Code | .Repo => on(at, CODES),
-        .Message => on(at, CHATS) || (i.kind is .App && cue.settings.named(settings.chat_apps, i.app)),
+        .Message => on(at, CHATS) || (i.kind is .App && graft.settings.named(settings.chat_apps, i.app)),
         .Prompt => i.kind is .Prompt,
         .Any | .Site => true,
     }
 }
 
 priv fn on(at: str, list: [str]) -> bool {
-    for domain in list { if cue.privacy.host_is(at, domain) { return true } }
+    for domain in list { if graft.privacy.host_is(at, domain) { return true } }
     false
 }
 
@@ -171,12 +171,12 @@ priv fn main_pages(hits: Vec<Hit>) -> Vec<Hit> {
     out
 }
 
-priv fn main_page(hit: Hit, hits: Vec<Hit>, places: Map<str, u64>) -> cue.store.Stored {
+priv fn main_page(hit: Hit, hits: Vec<Hit>, places: Map<str, u64>) -> graft.store.Stored {
     let (origin, parts) = split(hit.item.url)
     if parts.len() > 1 && is_one_of(host(hit.item.url), REPO_HOSTS) && !is_one_of(parts[0], NOT_OWNERS) {
         let front = "$origin/${parts[0]}/${parts[1]}"
         if places.get_cloned(std.text.lower(front)) is .Some(i) { return hits[i].item.clone() }
-        return cue.store.Stored { url: front, title: "${parts[0]}/${parts[1]}", ..hit.item.clone() }
+        return graft.store.Stored { url: front, title: "${parts[0]}/${parts[1]}", ..hit.item.clone() }
     }
     let above = origin
     for part in parts {
@@ -187,7 +187,7 @@ priv fn main_page(hit: Hit, hits: Vec<Hit>, places: Map<str, u64>) -> cue.store.
 }
 
 /// What is typed after the draft: one line that cannot send, and no word that opens a menu.
-pub fn insertion(i: cue.store.Stored) -> str {
+pub fn insertion(i: graft.store.Stored) -> str {
     let words: Vec<str> = []
     for word in one_line(if i.kind is .Prompt { i.text } else { i.title }).split(" ") {
         let start: u64 = 0

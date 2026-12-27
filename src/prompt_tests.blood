@@ -1,4 +1,4 @@
-namespace cue.prompt
+namespace graft.prompt
 
 test "goes on after the draft" {
     let cases = [

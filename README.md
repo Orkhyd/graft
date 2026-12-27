@@ -1,27 +1,27 @@
-# Cue in Blood
+# Graft
 
-[Cue](https://github.com/Orkhyd/cue) for Windows, rewritten in [Blood](https://github.com/anomalyco/blood) 0.0.24, without a C file.
+Your next line, grown from what you are writing. For Windows, written in [Blood](https://github.com/anomalyco/blood) 0.0.24, without a C file. It began as [Cue](https://github.com/Orkhyd/cue), in C#.
 
 - **Right Ctrl** in a prompt, a chat or a web page: Claude Code writes the rest in grey, right after your text. Tap again for another one.
 - **Tab Tab** adds it. **Enter** adds and sends it. **Esc**, a click or typing on drops it.
-- Write *the page about SQLite I saw yesterday* in a prompt: Cue offers its link. **↓** and **↑** choose another.
+- Write *the page about SQLite I saw yesterday* in a prompt: Graft offers its link. **↓** and **↑** choose another.
 
 Where the text cannot go inside the box, as in a terminal, a small label shows it.
 
 ## Run
 
-Exit the C# Cue from its tray icon first, then start `cue.exe`. Keep the `fonts` folder next to it. Cue lives in the tray: pause, start with Windows, settings, forget everything, exit.
+Start `graft.exe`. If the older Cue runs, exit it first. Keep the `fonts` folder next to it. Graft lives in the tray: pause, start with Windows, settings, forget everything, exit.
 
-It reads the same `%LOCALAPPDATA%\Cue\settings.json` as the C# version, and keeps its own memory in `memory.cue` there.
+Its settings are in `%LOCALAPPDATA%\Graft\settings.json`, and its memory is in `memory.graft` there.
 
 | Command | |
 | --- | --- |
-| `cue mcp` | lets an agent search your memory: `claude mcp add cue -- C:\path\to\cue.exe mcp` |
-| `cue search <words>`, `cue offer <prompt>`, `cue stats` | look in the memory |
-| `cue import`, `cue clear --yes` | while Cue is not running |
-| `cue read` | what Cue sees of the text box in front: sizes and font, never the text |
+| `graft mcp` | lets an agent search your memory: `claude mcp add graft -- C:\path\to\graft.exe mcp` |
+| `graft search <words>`, `graft offer <prompt>`, `graft stats` | look in the memory |
+| `graft import`, `graft clear --yes` | while Graft is not running |
+| `graft read` | what Graft sees of the text box in front: sizes and font, never the text |
 
-Cue is a window program, so a console shows these answers only through a pipe: `cue stats | more`.
+Graft is a window program, so a console shows these answers only through a pipe: `graft stats | more`.
 
 ## What it keeps, and what leaves the PC
 
@@ -33,9 +33,9 @@ On right Ctrl only, the app's name and title, the text on the screen and your dr
 
     blood pkg lock
     blood check && blood lint && blood test --engine native --skip-tag search && blood test --engine vm --tag search
-    blood build cue.main -o cue.exe
+    blood build graft.main -o graft.exe
 
-The build needs Clang, the Visual C++ tools and the Windows SDK. GitHub Actions has them: each push builds `cue.exe` there and presses the real keys in a chat window, in Edge and in the tray menu (`scripts/try-keys.ps1`). `cue draw <folder>` draws every look to files.
+The build needs Clang, the Visual C++ tools and the Windows SDK. GitHub Actions has them: each push builds `graft.exe` there and presses the real keys in a chat window, in Edge and in the tray menu (`scripts/try-keys.ps1`). `graft draw <folder>` draws every look to files.
 
 | File | What it does |
 | --- | --- |

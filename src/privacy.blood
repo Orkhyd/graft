@@ -1,4 +1,4 @@
-namespace cue.privacy
+namespace graft.privacy
 
 const HIDDEN: str = "[hidden]"
 const LONGEST_URL: u64 = 4096

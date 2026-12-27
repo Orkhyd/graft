@@ -1,4 +1,4 @@
-namespace cue.query
+namespace graft.query
 
 const MIDNIGHT: i64 = 1_798_239_600_000
 

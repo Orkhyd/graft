@@ -1,4 +1,4 @@
-namespace cue.screen
+namespace graft.screen
 
 pub shareable extern service Desktop {
     fn foreground() -> u64 = "GetForegroundWindow";
@@ -30,28 +30,28 @@ pub struct Focus {
     pub terminal: bool
     pub editable: bool
     pub text: str
-    pub bounds: cue.canvas.Box
-    pub element: cue.automation.Element
+    pub bounds: graft.canvas.Box
+    pub element: graft.automation.Element
 }
 
 pub struct Page { pub title: str, pub url: str, pub text: str }
 
 /// Reads the apps on the screen. One per thread.
 pub struct Reader {
-    pub automation: cue.automation.Automation
+    pub automation: graft.automation.Automation
     priv awake: Vec<u64> = []
     priv hidden: Vec<(u64, bool)> = []
 }
 
-pub fn Reader.new() -> Option<Reader> needs { cue.com.Ole, std.Unsafe } {
-    let .Some(automation) = cue.automation.Automation.new() else { return .None }
+pub fn Reader.new() -> Option<Reader> needs { graft.com.Ole, std.Unsafe } {
+    let .Some(automation) = graft.automation.Automation.new() else { return .None }
     .Some(Reader { automation })
 }
 
-pub fn Focus.drop(f: Focus) needs { cue.com.Ole, std.Unsafe } { f.element.drop() }
+pub fn Focus.drop(f: Focus) needs { graft.com.Ole, std.Unsafe } { f.element.drop() }
 
-pub fn Focus.near(f: Focus) -> cue.win.Rect {
-    cue.win.Rect { left: f.bounds.left.to_i32(), top: f.bounds.top.to_i32(), right: f.bounds.right.to_i32(), bottom: f.bounds.bottom.to_i32() }
+pub fn Focus.near(f: Focus) -> graft.win.Rect {
+    graft.win.Rect { left: f.bounds.left.to_i32(), top: f.bounds.top.to_i32(), right: f.bounds.right.to_i32(), bottom: f.bounds.bottom.to_i32() }
 }
 
 /// The program's name, without folder or `.exe`.
@@ -61,60 +61,60 @@ pub fn name_of(path: str) -> str {
     if std.text.lower(last).ends_with(".exe") { last[0..last.len() - 4].clone() } else { last.clone() }
 }
 
-pub fn app_of(window: u64) -> str needs { Desktop, cue.com.Ole, std.Unsafe } {
+pub fn app_of(window: u64) -> str needs { Desktop, graft.com.Ole, std.Unsafe } {
     let pid: u32 = 0
     Desktop.window_process(window, mut pid)
     let process = Desktop.open_process(QUERY_LIMITED, 0, pid)
     if process == 0 { return "" }
     defer Desktop.close(process)
-    let at = cue.com.Ole.alloc(2048)
+    let at = graft.com.Ole.alloc(2048)
     if at == 0 { return "" }
-    defer cue.com.Ole.free(at)
+    defer graft.com.Ole.free(at)
     let size: u32 = 1024
     if Desktop.process_path(process, 0, at, mut size) == 0 { return "" }
-    name_of(cue.win.words(at, size.to_u64()))
+    name_of(graft.win.words(at, size.to_u64()))
 }
 
-pub fn title_of(window: u64) -> str needs { Desktop, cue.com.Ole, std.Unsafe } {
-    let at = cue.com.Ole.alloc(1024)
+pub fn title_of(window: u64) -> str needs { Desktop, graft.com.Ole, std.Unsafe } {
+    let at = graft.com.Ole.alloc(1024)
     if at == 0 { return "" }
-    defer cue.com.Ole.free(at)
+    defer graft.com.Ole.free(at)
     let units = Desktop.title(window, at, 512)
-    cue.win.words(at, units.to_u64())
+    graft.win.words(at, units.to_u64())
 }
 
 /// The color of one point of the screen.
-pub fn color_at(x: i32, y: i32) -> Option<cue.canvas.Color> needs { Desktop, cue.win.User } {
-    let dc = cue.win.User.dc(0)
+pub fn color_at(x: i32, y: i32) -> Option<graft.canvas.Color> needs { Desktop, graft.win.User } {
+    let dc = graft.win.User.dc(0)
     let color = Desktop.pixel(dc, x, y)
-    cue.win.User.free_dc(0, dc)
-    if color == 0xFFFF_FFFF { .None } else { .Some(cue.canvas.Color.from_windows(color)) }
+    graft.win.User.free_dc(0, dc)
+    if color == 0xFFFF_FFFF { .None } else { .Some(graft.canvas.Color.from_windows(color)) }
 }
 
 /// How much each row of pixels in `area` differs from `back`, from the top down. Nothing when it cannot be read.
-pub fn ink_rows(area: cue.canvas.Box, back: cue.canvas.Color) -> Vec<f32> needs { Desktop, cue.win.User, cue.win.Gdi, cue.canvas.Direct, cue.com.Ole, std.Unsafe } {
+pub fn ink_rows(area: graft.canvas.Box, back: graft.canvas.Color) -> Vec<f32> needs { Desktop, graft.win.User, graft.win.Gdi, graft.canvas.Direct, graft.com.Ole, std.Unsafe } {
     let rows: Vec<f32> = []
     let (left, top) = (area.left.floor().to_i32(), area.top.floor().to_i32())
     let (wide, high) = (area.right.ceil().to_i32() - left, area.bottom.ceil().to_i32() - top)
     if wide <= 0 || high <= 0 || wide > WIDEST || high > HIGHEST { return rows }
-    let screen = cue.win.User.dc(0)
-    defer cue.win.User.free_dc(0, screen)
-    let dc = cue.canvas.Direct.memory_dc(screen)
+    let screen = graft.win.User.dc(0)
+    defer graft.win.User.free_dc(0, screen)
+    let dc = graft.canvas.Direct.memory_dc(screen)
     if dc == 0 { return rows }
-    defer cue.canvas.Direct.drop_dc(dc)
+    defer graft.canvas.Direct.drop_dc(dc)
     let bits: u64 = 0
-    let bitmap = cue.canvas.picture(dc, wide, high, mut bits)
+    let bitmap = graft.canvas.picture(dc, wide, high, mut bits)
     if bitmap == 0 { return rows }
-    defer cue.win.Gdi.delete(bitmap)
-    let before = cue.win.Gdi.select(dc, bitmap)
-    defer cue.win.Gdi.select(dc, before)
+    defer graft.win.Gdi.delete(bitmap)
+    let before = graft.win.Gdi.select(dc, bitmap)
+    defer graft.win.Gdi.select(dc, before)
     if Desktop.copy(dc, 0, 0, wide, high, screen, left, top, COPY) == 0 { return rows }
     let plain = back.light()
     for y in 0..high {
         let ink: f32 = 0.0
         for x in 0..wide {
-            let p = cue.win.take<u32>(bits + ((y * wide + x) * 4).to_u64())
-            let light = cue.canvas.Color { r: ((p >> 16) & 0xFF).to_f32() / 255.0, g: ((p >> 8) & 0xFF).to_f32() / 255.0, b: (p & 0xFF).to_f32() / 255.0 }.light()
+            let p = graft.win.take<u32>(bits + ((y * wide + x) * 4).to_u64())
+            let light = graft.canvas.Color { r: ((p >> 16) & 0xFF).to_f32() / 255.0, g: ((p >> 8) & 0xFF).to_f32() / 255.0, b: (p & 0xFF).to_f32() / 255.0 }.light()
             ink += (light - plain).abs()
         }
         rows.push(ink)
@@ -141,13 +141,13 @@ priv fn wake_all(window: u64, depth: u64) needs { Desktop } {
     }
 }
 
-priv fn read(e: cue.automation.Element, longest: u32) -> str needs { cue.com.Ole, std.Unsafe } {
-    let .Some(all) = e.whole() else { return e.words(cue.automation.VALUE_TEXT) }
+priv fn read(e: graft.automation.Element, longest: u32) -> str needs { graft.com.Ole, std.Unsafe } {
+    let .Some(all) = e.whole() else { return e.words(graft.automation.VALUE_TEXT) }
     defer all.drop()
     all.text(longest)
 }
 
-priv fn seen(e: cue.automation.Element) -> str needs { cue.com.Ole, std.Unsafe } {
+priv fn seen(e: graft.automation.Element) -> str needs { graft.com.Ole, std.Unsafe } {
     let parts: Vec<str> = []
     for s in e.visible() {
         parts.push(s.text(LONGEST_VIEW))
@@ -156,21 +156,21 @@ priv fn seen(e: cue.automation.Element) -> str needs { cue.com.Ole, std.Unsafe }
     std.text.join(parts, "\n")
 }
 
-priv fn can_edit(e: cue.automation.Element) -> bool needs { cue.com.Ole, std.Unsafe } {
-    let no = cue.automation.Property.Number { n: 0 }
-    if e.is_a(cue.automation.EDIT) || e.property(cue.automation.VALUE_READ_ONLY) == no { return true }
+priv fn can_edit(e: graft.automation.Element) -> bool needs { graft.com.Ole, std.Unsafe } {
+    let no = graft.automation.Property.Number { n: 0 }
+    if e.is_a(graft.automation.EDIT) || e.property(graft.automation.VALUE_READ_ONLY) == no { return true }
     let .Some(all) = e.whole() else { return false }
     defer all.drop()
-    all.attribute(cue.automation.TEXT_READ_ONLY) == no
+    all.attribute(graft.automation.TEXT_READ_ONLY) == no
 }
 
-priv fn address(e: cue.automation.Element) -> str needs { cue.com.Ole, std.Unsafe } {
-    let value = e.words(cue.automation.VALUE_TEXT)
+priv fn address(e: graft.automation.Element) -> str needs { graft.com.Ole, std.Unsafe } {
+    let value = e.words(graft.automation.VALUE_TEXT)
     if std.text.lower(value).starts_with("http") { value } else { "" }
 }
 
 /// Calls `see` on `e` and on everything around it, from the inside out.
-pub fn Reader.outwards(r: Reader, e: cue.automation.Element, see: (cue.automation.Element) -> ()) needs { cue.com.Ole, std.Unsafe } {
+pub fn Reader.outwards(r: Reader, e: graft.automation.Element, see: (graft.automation.Element) -> ()) needs { graft.com.Ole, std.Unsafe } {
     see(e)
     let at = r.automation.parent(e)
     for _ in 0..DEEPEST {
@@ -183,10 +183,10 @@ pub fn Reader.outwards(r: Reader, e: cue.automation.Element, see: (cue.automatio
 }
 
 /// The address of the page around `e`: the outermost one, not a frame inside it.
-priv fn Reader.url_around(r: Reader, e: cue.automation.Element) -> str needs { cue.com.Ole, std.Unsafe } {
+priv fn Reader.url_around(r: Reader, e: graft.automation.Element) -> str needs { graft.com.Ole, std.Unsafe } {
     let url = ""
     r.outwards(e, { one =>
-        if one.is_a(cue.automation.DOCUMENT) {
+        if one.is_a(graft.automation.DOCUMENT) {
             let found = address(one)
             if !found.is_empty() { url = found }
         }
@@ -195,18 +195,18 @@ priv fn Reader.url_around(r: Reader, e: cue.automation.Element) -> str needs { c
 }
 
 /// What has the keyboard now. Nothing for a password box or an app the user left out.
-pub fn Reader.focused(mut r: Reader, s: cue.settings.Settings) -> Option<Focus> needs { Desktop, cue.com.Ole, std.Unsafe } {
+pub fn Reader.focused(mut r: Reader, s: graft.settings.Settings) -> Option<Focus> needs { Desktop, graft.com.Ole, std.Unsafe } {
     let window = Desktop.foreground()
     if window == 0 { return .None }
     let app = app_of(window)
-    if app.is_empty() || cue.settings.named(s.excluded_apps, app) { return .None }
+    if app.is_empty() || graft.settings.named(s.excluded_apps, app) { return .None }
     r.wake(window)
     let .Some(element) = r.automation.focused() else { return .None }
-    if element.property(cue.automation.IS_PASSWORD) != (cue.automation.Property.Number { n: 0 }) {
+    if element.property(graft.automation.IS_PASSWORD) != (graft.automation.Property.Number { n: 0 }) {
         element.drop()
         return .None
     }
-    let terminal = cue.settings.named(s.terminal_apps, app)
+    let terminal = graft.settings.named(s.terminal_apps, app)
     .Some(Focus {
         window, app, terminal, element
         url: if terminal { "" } else { r.url_around(element) }
@@ -217,12 +217,12 @@ pub fn Reader.focused(mut r: Reader, s: cue.settings.Settings) -> Option<Focus> 
 }
 
 /// The biggest page in `window`, or nothing if the app shares none.
-pub fn Reader.page(mut r: Reader, window: u64, longest: u32) -> Option<Page> needs { Desktop, cue.com.Ole, std.Unsafe } {
+pub fn Reader.page(mut r: Reader, window: u64, longest: u32) -> Option<Page> needs { Desktop, graft.com.Ole, std.Unsafe } {
     r.wake(window)
     let .Some(root) = r.automation.of_window(window) else { return .None }
     defer root.drop()
     let all = r.automation.documents_in(root)
-    let best: Option<cue.automation.Element> = .None
+    let best: Option<graft.automation.Element> = .None
     let most: f32 = 0.0
     for e in all {
         let b = e.bounds()
@@ -235,24 +235,24 @@ pub fn Reader.page(mut r: Reader, window: u64, longest: u32) -> Option<Page> nee
     let page: Option<Page> = .None
     if best is .Some(e) {
         let url = address(e)
-        page = .Some(Page { title: e.words(cue.automation.NAME), url: if url.is_empty() { r.url_around(e) } else { url }, text: read(e, longest) })
+        page = .Some(Page { title: e.words(graft.automation.NAME), url: if url.is_empty() { r.url_around(e) } else { url }, text: read(e, longest) })
     }
     for e in all { e.drop() }
     page
 }
 
 /// Tells whether a browser window is a private one. When it cannot be read, it counts as private.
-pub fn Reader.is_private(mut r: Reader, window: u64, rules: cue.privacy.Rules) -> bool needs { Desktop, cue.com.Ole, std.Unsafe } {
+pub fn Reader.is_private(mut r: Reader, window: u64, rules: graft.privacy.Rules) -> bool needs { Desktop, graft.com.Ole, std.Unsafe } {
     if rules.is_private_window(title_of(window)) { return true }
     for (known, answer) in r.hidden { if known == window { return answer } }
     let .Some(root) = r.automation.of_window(window) else { return true }
-    let found = rules.is_private_window(root.words(cue.automation.NAME))
-    let queue: Vec<cue.automation.Element> = [root]
+    let found = rules.is_private_window(root.words(graft.automation.NAME))
+    let queue: Vec<graft.automation.Element> = [root]
     let next: u64 = 0
     while !found && next < queue.len() && next < PRIVATE_LOOKS {
         for child in r.automation.children(queue[next]) {
-            let inside = !child.is_a(cue.automation.DOCUMENT) && !child.is_a(cue.automation.TAB_ITEM)
-            if inside && child.is_a(cue.automation.BUTTON) && rules.is_private_window(child.words(cue.automation.NAME)) { found = true }
+            let inside = !child.is_a(graft.automation.DOCUMENT) && !child.is_a(graft.automation.TAB_ITEM)
+            if inside && child.is_a(graft.automation.BUTTON) && rules.is_private_window(child.words(graft.automation.NAME)) { found = true }
             if inside { queue.push(child) } else { child.drop() }
         }
         next += 1

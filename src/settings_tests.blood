@@ -1,4 +1,4 @@
-namespace cue.settings
+namespace graft.settings
 
 test "the defaults survive a round trip" {
     let s = parse(default_text())?

@@ -1,7 +1,8 @@
-namespace cue.app
+namespace graft.app
 
-pub const CLASS: str = "CueInBlood"
-const TITLE: str = "Cue"
+pub const CLASS: str = "Graft"
+const TITLE: str = "Graft"
+/// The name Cue had before it became Graft: the two never read the keys together.
 const ONE: str = "Local\\Cue.App"
 const ALREADY: u32 = 183
 const TIMER: u32 = 0x0113
@@ -9,29 +10,29 @@ const ENDING: u32 = 0x0016
 const FRAME: u64 = 3
 
 pub extern service Windows {
-    @c_symbol("cue_on_message")
+    @c_symbol("graft_on_message")
     fn message() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> i64>;
 }
 
 /// Most messages are read by `run`. This gets the ones that Windows sends directly.
-@c_fn("cue_on_message")
+@c_fn("graft_on_message")
 pub fn on_message(window: u64, message: u32, w: u64, l: u64) -> i64 {
-    provide { std.Unsafe, cue.win.User, cue.win.Kernel, cue.com.Ole, cue.tray.Shell } {
-        let at = cue.keyboard.shared_at()
+    provide { std.Unsafe, graft.win.User, graft.win.Kernel, graft.com.Ole, graft.tray.Shell } {
+        let at = graft.keyboard.shared_at()
         if at != 0 {
-            let s = cue.win.take<cue.keyboard.Shared>(at)
-            if message == s.again { cue.tray.add(window, if s.paused { s.grey } else { s.picture }, s.paused) }
+            let s = graft.win.take<graft.keyboard.Shared>(at)
+            if message == s.again { graft.tray.add(window, if s.paused { s.grey } else { s.picture }, s.paused) }
             if message == ENDING && w != 0 { finish(s) }
         }
-        cue.win.User.default(window, message, w, l)
+        graft.win.User.default(window, message, w, l)
     }
 }
 
 /// Lets the other thread write what it has not yet written.
-priv fn finish(s: cue.keyboard.Shared) needs { cue.win.User, cue.win.Kernel } {
-    cue.win.User.post_thread(s.worker, cue.worker.STOP, 0, 0)
-    cue.win.User.post_thread(s.worker, cue.worker.QUIT, 0, 0)
-    let _ = cue.win.Kernel.wait(s.thread, 4000)
+priv fn finish(s: graft.keyboard.Shared) needs { graft.win.User, graft.win.Kernel } {
+    graft.win.User.post_thread(s.worker, graft.worker.STOP, 0, 0)
+    graft.win.User.post_thread(s.worker, graft.worker.QUIT, 0, 0)
+    let _ = graft.win.Kernel.wait(s.thread, 4000)
 }
 
 @derive(Copy)
@@ -45,77 +46,77 @@ struct App {
     window: u64
     at: u64
     home: str
-    view: cue.view.View
-    shown: Option<(cue.ghost.Caret, str)> = .None
+    view: graft.view.View
+    shown: Option<(graft.ghost.Caret, str)> = .None
     going: Going = .On
 }
 
 /// Runs until the program is closed. Gives why it could not start.
-pub fn run() -> Option<str> needs { cue.win.User, cue.win.Gdi, cue.win.Kernel, cue.canvas.Direct, cue.view.Displays, cue.com.Ole, cue.tray.Shell, Windows, cue.keyboard.Callbacks, cue.worker.Threads, std.sys.Env, std.sys.Fs, std.Unsafe } {
-    let one = cue.win.Kernel.mutex(0, 1, cue.win.wide(ONE))
-    if cue.win.Kernel.last_error() == ALREADY { return .None }
-    let home = cue.worker.home()
-    let settings = try { cue.commands.settings(home)? } catch { cue.settings.Error { why } => return .Some(why) }
-    cue.win.User.dpi_aware(-4)
-    let module = cue.win.Kernel.module(0)
+pub fn run() -> Option<str> needs { graft.win.User, graft.win.Gdi, graft.win.Kernel, graft.canvas.Direct, graft.view.Displays, graft.com.Ole, graft.tray.Shell, Windows, graft.keyboard.Callbacks, graft.worker.Threads, std.sys.Env, std.sys.Fs, std.Unsafe } {
+    let one = graft.win.Kernel.mutex(0, 1, graft.win.wide(ONE))
+    if graft.win.Kernel.last_error() == ALREADY { return .None }
+    let home = graft.worker.home()
+    let settings = try { graft.commands.settings(home)? } catch { graft.settings.Error { why } => return .Some(why) }
+    graft.win.User.dpi_aware(-4)
+    let module = graft.win.Kernel.module(0)
     let window = make_window(module)
-    let at = cue.com.Ole.alloc(std.mem.size_of<cue.keyboard.Shared>())
+    let at = graft.com.Ole.alloc(std.mem.size_of<graft.keyboard.Shared>())
     if window == 0 || at == 0 { return .Some("Windows refused the window.") }
-    let .Some(view) = cue.view.View.new(window, cue.worker.own_font(), std.f64.clamp(settings.suggestion_size, 0.7, 2.0).to_f32()) else { return .Some("Windows refused to draw.") }
+    let .Some(view) = graft.view.View.new(window, graft.worker.own_font(), std.f64.clamp(settings.suggestion_size, 0.7, 2.0).to_f32()) else { return .Some("Windows refused to draw.") }
     let worker: u32 = 0
-    let thread = cue.win.Kernel.thread(0, 0, cue.worker.Threads.work(), window, 0, mut worker)
+    let thread = graft.win.Kernel.thread(0, 0, graft.worker.Threads.work(), window, 0, mut worker)
     if thread == 0 { return .Some("Windows refused the second thread.") }
-    let shared = cue.keyboard.Shared { window, worker, thread, paused: settings.paused, picture: cue.tray.icon(module, false), grey: cue.tray.icon(module, true), again: cue.tray.Shell.message_id(cue.win.wide("TaskbarCreated")), gate: cue.keys.Gate.new() }
-    cue.win.put(at, shared)
-    cue.keyboard.share(window, at)
-    let .Some((keys, mouse)) = cue.keyboard.listen(module) else { return .Some("Windows refused to share the keyboard.") }
-    cue.tray.add(window, if shared.paused { shared.grey } else { shared.picture }, shared.paused)
+    let shared = graft.keyboard.Shared { window, worker, thread, paused: settings.paused, picture: graft.tray.icon(module, false), grey: graft.tray.icon(module, true), again: graft.tray.Shell.message_id(graft.win.wide("TaskbarCreated")), gate: graft.keys.Gate.new() }
+    graft.win.put(at, shared)
+    graft.keyboard.share(window, at)
+    let .Some((keys, mouse)) = graft.keyboard.listen(module) else { return .Some("Windows refused to share the keyboard.") }
+    graft.tray.add(window, if shared.paused { shared.grey } else { shared.picture }, shared.paused)
     let app = App { window, at, home, view }
     app.listen()
-    cue.tray.remove(window)
-    cue.win.User.unhook(keys)
-    cue.win.User.unhook(mouse)
-    finish(cue.win.take<cue.keyboard.Shared>(at))
-    cue.win.Kernel.close(one)
-    if app.going == .Restart { cue.tray.start_again() }
+    graft.tray.remove(window)
+    graft.win.User.unhook(keys)
+    graft.win.User.unhook(mouse)
+    finish(graft.win.take<graft.keyboard.Shared>(at))
+    graft.win.Kernel.close(one)
+    if app.going == .Restart { graft.tray.start_again() }
     .None
 }
 
-priv fn make_window(module: u64) -> u64 needs { cue.win.User, cue.com.Ole, Windows, std.Unsafe } {
-    let name = cue.win.wide(CLASS)
-    let class = cue.com.Ole.alloc(80)
+priv fn make_window(module: u64) -> u64 needs { graft.win.User, graft.com.Ole, Windows, std.Unsafe } {
+    let name = graft.win.wide(CLASS)
+    let class = graft.com.Ole.alloc(80)
     if name == 0 || class == 0 { return 0 }
-    cue.win.put(class, WindowClass { size: 80, style: 0, callback: Windows.message(), extra: 0, module, icon: 0, cursor: 0, brush: 0, menu: 0, name, small: 0 })
-    cue.win.User.register(class)
-    cue.win.User.create(0x0808_00A8, name, cue.win.wide(TITLE), 0x8000_0000, 0, 0, 10, 10, 0, 0, module, 0)
+    graft.win.put(class, WindowClass { size: 80, style: 0, callback: Windows.message(), extra: 0, module, icon: 0, cursor: 0, brush: 0, menu: 0, name, small: 0 })
+    graft.win.User.register(class)
+    graft.win.User.create(0x0808_00A8, name, graft.win.wide(TITLE), 0x8000_0000, 0, 0, 10, 10, 0, 0, module, 0)
 }
 
-priv fn now() -> i64 needs { cue.win.Kernel } { cue.win.Kernel.ticks().to_i64() }
+priv fn now() -> i64 needs { graft.win.Kernel } { graft.win.Kernel.ticks().to_i64() }
 
-priv fn App.listen(mut a: App) needs { cue.win.User, cue.win.Gdi, cue.win.Kernel, cue.canvas.Direct, cue.view.Displays, cue.com.Ole, cue.tray.Shell, std.sys.Fs, std.Unsafe } {
-    let message = cue.com.Ole.alloc(48)
-    while a.going == .On && cue.win.User.get_message(message, 0, 0, 0) > 0 {
-        let kind = cue.win.take<u32>(message + 8)
-        let w = cue.win.take<u64>(message + 16)
-        let l = cue.win.take<u64>(message + 24)
-        if cue.win.take<u64>(message) != a.window {
-            cue.win.User.dispatch(message)
+priv fn App.listen(mut a: App) needs { graft.win.User, graft.win.Gdi, graft.win.Kernel, graft.canvas.Direct, graft.view.Displays, graft.com.Ole, graft.tray.Shell, std.sys.Fs, std.Unsafe } {
+    let message = graft.com.Ole.alloc(48)
+    while a.going == .On && graft.win.User.get_message(message, 0, 0, 0) > 0 {
+        let kind = graft.win.take<u32>(message + 8)
+        let w = graft.win.take<u64>(message + 16)
+        let l = graft.win.take<u64>(message + 24)
+        if graft.win.take<u64>(message) != a.window {
+            graft.win.User.dispatch(message)
             continue
         }
         if kind == TIMER {
             a.timer(w)
-        } else if kind == cue.keyboard.NOTE {
-            a.receive(cue.note.taken(l))
-        } else if kind == cue.keyboard.LIGHT {
+        } else if kind == graft.keyboard.NOTE {
+            a.receive(graft.note.taken(l))
+        } else if kind == graft.keyboard.LIGHT {
             a.view.light(1, now())
-        } else if kind == cue.keyboard.TAKEN {
+        } else if kind == graft.keyboard.TAKEN {
             a.accepted()
-        } else if kind == cue.keyboard.LEAVE {
+        } else if kind == graft.keyboard.LEAVE {
             a.view.leave(now())
-        } else if kind == cue.tray.CLICKED {
+        } else if kind == graft.tray.CLICKED {
             if l == 0x0205 || l == 0x0202 { a.menu() }
         } else {
-            cue.win.User.dispatch(message)
+            graft.win.User.dispatch(message)
             continue
         }
         a.frame()
@@ -123,41 +124,41 @@ priv fn App.listen(mut a: App) needs { cue.win.User, cue.win.Gdi, cue.win.Kernel
 }
 
 /// Draws now, and asks to be called again if something still moves.
-priv fn App.frame(mut a: App) needs { cue.win.User, cue.win.Gdi, cue.win.Kernel, cue.canvas.Direct, cue.com.Ole, std.Unsafe } {
-    if a.view.draw(now()) is .Some(ms) { let _ = cue.win.User.timer(a.window, FRAME, ms, 0) } else { let _ = cue.win.User.stop_timer(a.window, FRAME) }
+priv fn App.frame(mut a: App) needs { graft.win.User, graft.win.Gdi, graft.win.Kernel, graft.canvas.Direct, graft.com.Ole, std.Unsafe } {
+    if a.view.draw(now()) is .Some(ms) { let _ = graft.win.User.timer(a.window, FRAME, ms, 0) } else { let _ = graft.win.User.stop_timer(a.window, FRAME) }
 }
 
-priv fn App.timer(mut a: App, id: u64) needs { cue.win.User, cue.win.Kernel, cue.com.Ole, std.Unsafe } {
+priv fn App.timer(mut a: App, id: u64) needs { graft.win.User, graft.win.Kernel, graft.com.Ole, std.Unsafe } {
     if id == FRAME { return }
-    cue.win.User.stop_timer(a.window, id)
-    let s = cue.win.take<cue.keyboard.Shared>(a.at)
-    if id == cue.keyboard.REST && !s.gate.busy && !s.gate.offer { cue.win.User.post_thread(s.worker, cue.worker.LOOK, s.typed, s.ticket) }
-    if id != cue.keyboard.HOLD { return }
+    graft.win.User.stop_timer(a.window, id)
+    let s = graft.win.take<graft.keyboard.Shared>(a.at)
+    if id == graft.keyboard.REST && !s.gate.busy && !s.gate.offer { graft.win.User.post_thread(s.worker, graft.worker.LOOK, s.typed, s.ticket) }
+    if id != graft.keyboard.HOLD { return }
     let late = s.gate.expired(now())
-    cue.win.put(a.at, s)
+    graft.win.put(a.at, s)
     if late {
         a.view.leave(now())
-        cue.win.press(cue.keys.TAB)
+        graft.win.press(graft.keys.TAB)
     }
 }
 
 /// The taken text turns solid at once. It stays until the app shows it.
-priv fn App.accepted(mut a: App) needs { cue.win.Kernel, cue.com.Ole, std.Unsafe } {
+priv fn App.accepted(mut a: App) needs { graft.win.Kernel, graft.com.Ole, std.Unsafe } {
     if a.shown is .Some((caret, text)) {
-        a.view.inside(caret, cue.ghost.Words.Written { text: text.clone() }, now())
+        a.view.inside(caret, graft.ghost.Words.Written { text: text.clone() }, now())
     }
     a.view.taken(now())
 }
 
-priv fn App.receive(mut a: App, n: cue.note.Note) needs { cue.win.User, cue.win.Kernel, cue.view.Displays, cue.com.Ole, std.Unsafe } {
-    let s = cue.win.take<cue.keyboard.Shared>(a.at)
+priv fn App.receive(mut a: App, n: graft.note.Note) needs { graft.win.User, graft.win.Kernel, graft.view.Displays, graft.com.Ole, std.Unsafe } {
+    let s = graft.win.take<graft.keyboard.Shared>(a.at)
     if n.ticket != 0 && n.ticket != s.ticket { return }
     if n.typed is .Some(then) && then != s.typed { return }
     match n.kind {
         .Busy => {
             s.gate.busy = true
             a.shown = .None
-            if n.caret is .Some(caret) { a.view.inside(caret, .Waiting, now()) } else { a.view.beside(cue.label.Words { text: "Claude is writing", waits: true }, n.near, .None, now()) }
+            if n.caret is .Some(caret) { a.view.inside(caret, .Waiting, now()) } else { a.view.beside(graft.label.Words { text: "Claude is writing", waits: true }, n.near, .None, now()) }
         }
         .Suggest => {
             s.gate.busy = false
@@ -175,7 +176,7 @@ priv fn App.receive(mut a: App, n: cue.note.Note) needs { cue.win.User, cue.win.
         .Say { lasts } => {
             s.gate.busy = false
             a.shown = .None
-            a.view.beside(cue.label.Words { text: n.text.clone() }, n.near, .Some(lasts), now())
+            a.view.beside(graft.label.Words { text: n.text.clone() }, n.near, .Some(lasts), now())
         }
         .Hide => {
             s.gate.busy = false
@@ -183,49 +184,49 @@ priv fn App.receive(mut a: App, n: cue.note.Note) needs { cue.win.User, cue.win.
             a.view.finish(now())
         }
     }
-    cue.win.put(a.at, s)
+    graft.win.put(a.at, s)
 }
 
-priv fn App.show(mut a: App, n: cue.note.Note, hint: str, completes: bool) needs { cue.win.Kernel, cue.view.Displays, cue.com.Ole, std.Unsafe } {
+priv fn App.show(mut a: App, n: graft.note.Note, hint: str, completes: bool) needs { graft.win.Kernel, graft.view.Displays, graft.com.Ole, std.Unsafe } {
     a.shown = .None
     if n.caret is .Some(at) {
         let words = if completes { n.text.clone() } else { " → ${n.text}" }
         let aside = if n.count.is_empty() { n.detail.clone() } else { "${n.detail}  ${n.count}" }
-        if a.view.inside(at, cue.ghost.Words.Offer { text: words.clone(), aside, hint: hint.clone() }, now()) {
+        if a.view.inside(at, graft.ghost.Words.Offer { text: words.clone(), aside, hint: hint.clone() }, now()) {
             a.shown = .Some((at.clone(), if n.whole.is_empty() { words } else { n.whole.clone() }))
             return
         }
     }
-    let _ = a.view.beside(cue.label.Words { text: n.text.clone(), detail: "${n.detail}$hint", count: n.count.clone(), keys: true, wraps: completes }, n.near, .None, now())
+    let _ = a.view.beside(graft.label.Words { text: n.text.clone(), detail: "${n.detail}$hint", count: n.count.clone(), keys: true, wraps: completes }, n.near, .None, now())
 }
 
 priv fn save_paused(home: str, paused: bool) needs { std.sys.Fs } {
-    let file = "$home\\${cue.commands.SETTINGS_FILE}"
+    let file = "$home\\${graft.commands.SETTINGS_FILE}"
     if (try std.sys.Fs.read_text(file)).ok() is .Some(text) {
-        let _ = (try std.sys.Fs.write_atomic(file, std.bytes.of_str(cue.settings.with_paused(text, paused)).view_of())).ok()
+        let _ = (try std.sys.Fs.write_atomic(file, std.bytes.of_str(graft.settings.with_paused(text, paused)).view_of())).ok()
     }
 }
 
-priv fn App.menu(mut a: App) needs { cue.win.User, cue.win.Kernel, cue.com.Ole, cue.tray.Shell, std.sys.Fs, std.Unsafe } {
-    let paused = cue.win.take<cue.keyboard.Shared>(a.at).paused
-    match cue.tray.ask(a.window, paused) {
+priv fn App.menu(mut a: App) needs { graft.win.User, graft.win.Kernel, graft.com.Ole, graft.tray.Shell, std.sys.Fs, std.Unsafe } {
+    let paused = graft.win.take<graft.keyboard.Shared>(a.at).paused
+    match graft.tray.ask(a.window, paused) {
         .Nothing => ()
         .Pause => {
-            let s = cue.win.take<cue.keyboard.Shared>(a.at)
-            cue.keyboard.drop_it(mut s)
+            let s = graft.win.take<graft.keyboard.Shared>(a.at)
+            graft.keyboard.drop_it(mut s)
             s.paused = !paused
-            s.gate = cue.keys.Gate.new()
-            cue.win.put(a.at, s)
+            s.gate = graft.keys.Gate.new()
+            graft.win.put(a.at, s)
             save_paused(a.home, s.paused)
-            cue.win.User.post_thread(s.worker, cue.worker.PAUSE, if s.paused { 1 } else { 0 }, 0)
-            cue.tray.change(a.window, if s.paused { s.grey } else { s.picture }, s.paused)
+            graft.win.User.post_thread(s.worker, graft.worker.PAUSE, if s.paused { 1 } else { 0 }, 0)
+            graft.tray.change(a.window, if s.paused { s.grey } else { s.picture }, s.paused)
         }
-        .Start => cue.tray.start_with_windows(!cue.tray.starts_with_windows())
-        .Settings => cue.tray.open_settings("${a.home}\\settings.json")
+        .Start => graft.tray.start_with_windows(!graft.tray.starts_with_windows())
+        .Settings => graft.tray.open_settings("${a.home}\\settings.json")
         .Restart => a.going = .Restart
         .Forget => {
-            if cue.tray.sure("Delete all stored history? This cannot be undone.") {
-                let _ = cue.win.User.post_thread(cue.win.take<cue.keyboard.Shared>(a.at).worker, cue.worker.FORGET, 0, 0)
+            if graft.tray.sure("Delete all stored history? This cannot be undone.") {
+                let _ = graft.win.User.post_thread(graft.win.take<graft.keyboard.Shared>(a.at).worker, graft.worker.FORGET, 0, 0)
             }
         }
         .Exit => a.going = .Exit

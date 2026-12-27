@@ -1,4 +1,4 @@
-namespace cue.settings
+namespace graft.settings
 
 pub struct Settings {
     pub paused: bool = false

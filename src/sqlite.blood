@@ -1,4 +1,4 @@
-namespace cue.sqlite
+namespace graft.sqlite
 
 const READER: u32 = 1
 const WRITER: u32 = 6

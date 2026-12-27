@@ -1,4 +1,4 @@
-namespace cue.keyboard
+namespace graft.keyboard
 
 pub const NOTE: u32 = 0x8001
 pub const LIGHT: u32 = 0x8006
@@ -27,84 +27,84 @@ pub struct Shared {
     pub picture: u64 = 0
     pub grey: u64 = 0
     pub again: u32 = 0
-    pub gate: cue.keys.Gate
+    pub gate: graft.keys.Gate
 }
 
 pub extern service Callbacks {
-    @c_symbol("cue_on_key")
+    @c_symbol("graft_on_key")
     fn key() -> std.ffi.CFn<fn(i32, u64, u64) -> i64>;
-    @c_symbol("cue_on_mouse")
+    @c_symbol("graft_on_mouse")
     fn mouse() -> std.ffi.CFn<fn(i32, u64, u64) -> i64>;
 }
 
-pub fn share(window: u64, at: u64) needs { cue.win.User } { let _ = cue.win.User.set_data(window, STATE, at) }
+pub fn share(window: u64, at: u64) needs { graft.win.User } { let _ = graft.win.User.set_data(window, STATE, at) }
 
-/// Where the shared state is, or `0` while Cue does not run.
-pub fn shared_at() -> u64 needs { cue.win.User, cue.com.Ole, std.Unsafe } {
-    let class = cue.win.wide(cue.app.CLASS)
+/// Where the shared state is, or `0` while Graft does not run.
+pub fn shared_at() -> u64 needs { graft.win.User, graft.com.Ole, std.Unsafe } {
+    let class = graft.win.wide(graft.app.CLASS)
     if class == 0 { return 0 }
-    defer cue.com.Ole.free(class)
-    let window = cue.win.User.find(class, 0)
-    if window == 0 { 0 } else { cue.win.User.data(window, STATE) }
+    defer graft.com.Ole.free(class)
+    let window = graft.win.User.find(class, 0)
+    if window == 0 { 0 } else { graft.win.User.data(window, STATE) }
 }
 
 /// Listens to the keyboard and the mouse. Gives the hooks to undo, or nothing if Windows refuses.
-pub fn listen(module: u64) -> Option<(u64, u64)> needs { cue.win.User, Callbacks } {
-    let keys = cue.win.User.hook(KEYS, Callbacks.key(), module, 0)
+pub fn listen(module: u64) -> Option<(u64, u64)> needs { graft.win.User, Callbacks } {
+    let keys = graft.win.User.hook(KEYS, Callbacks.key(), module, 0)
     if keys == 0 { return .None }
-    .Some((keys, cue.win.User.hook(MOUSE, Callbacks.mouse(), module, 0)))
+    .Some((keys, graft.win.User.hook(MOUSE, Callbacks.mouse(), module, 0)))
 }
 
-@c_fn("cue_on_key")
+@c_fn("graft_on_key")
 pub fn on_key(code: i32, message: u64, data: u64) -> i64 {
-    provide { std.Unsafe, cue.win.User, cue.win.Kernel, cue.com.Ole } {
-        if code >= 0 && handled(message == 0x0100 || message == 0x0104, data) { 1 } else { cue.win.User.next_hook(0, code, message, data) }
+    provide { std.Unsafe, graft.win.User, graft.win.Kernel, graft.com.Ole } {
+        if code >= 0 && handled(message == 0x0100 || message == 0x0104, data) { 1 } else { graft.win.User.next_hook(0, code, message, data) }
     }
 }
 
-@c_fn("cue_on_mouse")
+@c_fn("graft_on_mouse")
 pub fn on_mouse(code: i32, message: u64, data: u64) -> i64 {
-    provide { std.Unsafe, cue.win.User, cue.com.Ole } {
+    provide { std.Unsafe, graft.win.User, graft.com.Ole } {
         if code >= 0 && (message == 0x0201 || message == 0x0204 || message == 0x0207) { clicked() }
-        cue.win.User.next_hook(0, code, message, data)
+        graft.win.User.next_hook(0, code, message, data)
     }
 }
 
-priv fn clicked() needs { cue.win.User, cue.com.Ole, std.Unsafe } {
+priv fn clicked() needs { graft.win.User, graft.com.Ole, std.Unsafe } {
     let at = shared_at()
     if at == 0 { return }
-    let s = cue.win.take<Shared>(at)
+    let s = graft.win.take<Shared>(at)
     s.gate.mouse_down()
     s.typed += 1
     if s.gate.held.is_none() { drop_it(mut s) }
-    cue.win.put(at, s)
+    graft.win.put(at, s)
 }
 
 /// Forgets what is asked or on offer.
-pub fn drop_it(mut s: Shared) needs { cue.win.User } {
+pub fn drop_it(mut s: Shared) needs { graft.win.User } {
     if !s.gate.busy && !s.gate.offer { return }
     s.ticket += 1
     s.gate.offer = false
     s.gate.busy = false
-    cue.win.User.post_thread(s.worker, cue.worker.STOP, 0, 0)
-    let _ = cue.win.User.post(s.window, LEAVE, 0, 0)
+    graft.win.User.post_thread(s.worker, graft.worker.STOP, 0, 0)
+    let _ = graft.win.User.post(s.window, LEAVE, 0, 0)
 }
 
-priv fn handled(down: bool, data: u64) -> bool needs { cue.win.User, cue.win.Kernel, cue.com.Ole, std.Unsafe } {
-    if cue.win.take<u64>(data + 16) == cue.win.SECRET_TAG { return false }
+priv fn handled(down: bool, data: u64) -> bool needs { graft.win.User, graft.win.Kernel, graft.com.Ole, std.Unsafe } {
+    if graft.win.take<u64>(data + 16) == graft.win.SECRET_TAG { return false }
     let at = shared_at()
     if at == 0 { return false }
-    let s = cue.win.take<Shared>(at)
+    let s = graft.win.take<Shared>(at)
     if s.paused { return false }
-    let key = cue.win.take<u32>(data)
-    let action = s.gate.key(cue.keys.Press { key, down, modifiers: cue.win.modifiers(), now: cue.win.Kernel.ticks().to_i64() })
+    let key = graft.win.take<u32>(data)
+    let action = s.gate.key(graft.keys.Press { key, down, modifiers: graft.win.modifiers(), now: graft.win.Kernel.ticks().to_i64() })
     let taken = act(mut s, action, key, down)
-    cue.win.put(at, s)
+    graft.win.put(at, s)
     taken
 }
 
 /// Does what the key asks for. Tells whether to hide the key from the app.
-priv fn act(mut s: Shared, action: cue.keys.Action, key: u32, down: bool) -> bool needs { cue.win.User, cue.com.Ole, std.Unsafe } {
+priv fn act(mut s: Shared, action: graft.keys.Action, key: u32, down: bool) -> bool needs { graft.win.User, graft.com.Ole, std.Unsafe } {
     match action {
         .Pass => {
             let modifier = (key >= 0xA0 && key <= 0xA5) || (key >= 0x10 && key <= 0x12) || key == 0x5B || key == 0x5C
@@ -118,43 +118,43 @@ priv fn act(mut s: Shared, action: cue.keys.Action, key: u32, down: bool) -> boo
             if !s.gate.busy {
                 s.ticket += 1
                 s.gate.offer = false
-                cue.win.User.post_thread(s.worker, cue.worker.ASK, s.ticket, 0)
+                graft.win.User.post_thread(s.worker, graft.worker.ASK, s.ticket, 0)
             }
             false
         }
         .Swallow => {
             if s.gate.held.is_some() && down {
-                cue.win.User.timer(s.window, HOLD, (cue.keys.DOUBLE_MS + 20).to_u32(), 0)
-                cue.win.User.post(s.window, LIGHT, 0, 0)
+                graft.win.User.timer(s.window, HOLD, (graft.keys.DOUBLE_MS + 20).to_u32(), 0)
+                graft.win.User.post(s.window, LIGHT, 0, 0)
             }
             true
         }
         .Accept | .AcceptAndSend => {
-            cue.win.User.post(s.window, TAKEN, 0, 0)
-            cue.win.User.post_thread(s.worker, cue.worker.INSERT, if action is .AcceptAndSend { 1u64 } else { 0u64 }, 0)
+            graft.win.User.post(s.window, TAKEN, 0, 0)
+            graft.win.User.post_thread(s.worker, graft.worker.INSERT, if action is .AcceptAndSend { 1u64 } else { 0u64 }, 0)
             true
         }
         .Dismiss => {
             s.ticket += 1
-            cue.win.User.post_thread(s.worker, cue.worker.STOP, 0, 0)
-            cue.win.User.post(s.window, LEAVE, 0, 0)
+            graft.win.User.post_thread(s.worker, graft.worker.STOP, 0, 0)
+            graft.win.User.post(s.window, LEAVE, 0, 0)
             true
         }
         .ReplayTabThenKey => {
-            cue.win.User.post(s.window, LEAVE, 0, 0)
+            graft.win.User.post(s.window, LEAVE, 0, 0)
             touched(mut s)
-            cue.win.press(cue.keys.TAB)
-            cue.win.press_down(key)
+            graft.win.press(graft.keys.TAB)
+            graft.win.press_down(key)
             true
         }
         .Next | .Previous => {
-            cue.win.User.post_thread(s.worker, cue.worker.CHOOSE, if action is .Next { 1u64 } else { 0u64 }, 0)
+            graft.win.User.post_thread(s.worker, graft.worker.CHOOSE, if action is .Next { 1u64 } else { 0u64 }, 0)
             true
         }
     }
 }
 
-priv fn touched(mut s: Shared) needs { cue.win.User } {
+priv fn touched(mut s: Shared) needs { graft.win.User } {
     s.typed += 1
-    let _ = cue.win.User.timer(s.window, REST, REST_MS, 0)
+    let _ = graft.win.User.timer(s.window, REST, REST_MS, 0)
 }

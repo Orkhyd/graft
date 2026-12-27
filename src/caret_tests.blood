@@ -1,4 +1,4 @@
-namespace cue.caret
+namespace graft.caret
 
 test "the line height is the smallest step between lines" {
     assert line_step([10.0, 34.0, 58.0, 106.0], 18.0) == 24.0

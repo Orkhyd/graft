@@ -1,4 +1,4 @@
-namespace cue.ghost
+namespace graft.ghost
 
 const MOST_LINES: u32 = 6
 const REVEAL_MS: i64 = 320
@@ -8,17 +8,17 @@ const SOFT_PART: f32 = 0.12
 
 /// Where the next letter would go, and how the letters around it look. All in screen pixels.
 pub struct Caret {
-    pub area: cue.canvas.Box
+    pub area: graft.canvas.Box
     pub x: f32
     pub top: f32
     pub height: f32
     /// Where the letters around it stand, when that could be seen.
     pub base: Option<f32> = .None
-    pub face: cue.letters.Face
+    pub face: graft.letters.Face
     pub size: f32
     pub line: f32
-    pub ink: Option<cue.canvas.Color>
-    pub back: cue.canvas.Color
+    pub ink: Option<graft.canvas.Color>
+    pub back: graft.canvas.Color
     pub scale: f32
 }
 
@@ -29,7 +29,7 @@ pub enum Words {
 }
 
 @derive(Copy)
-pub struct Cap { pub area: cue.canvas.Box, pub label: cue.letters.Laid }
+pub struct Cap { pub area: graft.canvas.Box, pub label: graft.letters.Laid }
 
 /// Text that goes on where the user stopped, in the app's own font, with the keys after it.
 pub struct Ghost {
@@ -40,25 +40,25 @@ pub struct Ghost {
     line: f32
     indent: f32
     lines: u32
-    text: Option<cue.letters.Laid>
-    aside: Option<(cue.letters.Laid, f32, f32)>
-    hint: Option<(cue.letters.Laid, f32, f32)>
+    text: Option<graft.letters.Laid>
+    aside: Option<(graft.letters.Laid, f32, f32)>
+    hint: Option<(graft.letters.Laid, f32, f32)>
     caps: Vec<Cap>
     dots: Option<f32>
-    ink: cue.canvas.Color
-    back: cue.canvas.Color
+    ink: graft.canvas.Color
+    back: graft.canvas.Color
     solid: bool
     reveals: bool
     scale: f32
 }
 
 /// The ink to write with on `back`: the app's own when it can be read there.
-pub fn readable(own: Option<cue.canvas.Color>, back: cue.canvas.Color) -> cue.canvas.Color {
+pub fn readable(own: Option<graft.canvas.Color>, back: graft.canvas.Color) -> graft.canvas.Color {
     if own is .Some(ink) {
         let apart = ink.light() - back.light()
         if apart > 0.27 || apart < -0.27 { return ink }
     }
-    if back.light() < 0.5 { cue.canvas.Color { r: 1.0, g: 1.0, b: 1.0 } } else { cue.canvas.Color { r: 0.08, g: 0.08, b: 0.09 } }
+    if back.light() < 0.5 { graft.canvas.Color { r: 1.0, g: 1.0, b: 1.0 } } else { graft.canvas.Color { r: 0.08, g: 0.08, b: 0.09 } }
 }
 
 /// Puts pieces of these widths one after the other from `x`, on a new line when one does not fit. Gives each one's place, line by line.
@@ -80,12 +80,12 @@ pub fn flowed(x: f32, row: u32, wide: f32, pieces: Vec<f32>, gap: f32) -> Vec<(f
 }
 
 /// Where the letters around `at` should stand, from their font alone.
-pub fn expected(l: cue.letters.Letters, at: Caret) -> f32 needs { cue.com.Ole, std.Unsafe } {
+pub fn expected(l: graft.letters.Letters, at: Caret) -> f32 needs { graft.com.Ole, std.Unsafe } {
     let (tall, down) = l.shape(at.face)
     at.top + (at.height - tall * at.size) / 2.0 + down * at.size
 }
 
-pub fn Ghost.new(l: cue.letters.Letters, at: Caret, words: Words, zoom: f32) -> Ghost needs { cue.com.Ole, std.Unsafe } fails { cue.com.Error } {
+pub fn Ghost.new(l: graft.letters.Letters, at: Caret, words: Words, zoom: f32) -> Ghost needs { graft.com.Ole, std.Unsafe } fails { graft.com.Error } {
     let size = at.size * zoom
     let (tall, down) = l.shape(at.face)
     let line = std.f32.max(if at.line > 0.0 { at.line } else { at.size * 1.5 }, std.f32.max(at.height, size * 1.2)).round()
@@ -93,7 +93,7 @@ pub fn Ghost.new(l: cue.letters.Letters, at: Caret, words: Words, zoom: f32) -> 
     let stands = at.base ?? expected(l, at)
     let wide = at.area.right - at.area.left
     let indent = std.f32.clamp(at.x - at.area.left, 0.0, wide)
-    let setting = cue.letters.Setting { wide, indent, line, baseline }
+    let setting = graft.letters.Setting { wide, indent, line, baseline }
     let ghost = Ghost {
         left: at.area.left.to_i32(), top: (stands - baseline).round().to_i32(), width: wide.ceil().to_i32(), height: 0
         line, indent, lines: 1, text: .None, aside: .None, hint: .None, caps: [], dots: .None
@@ -117,7 +117,7 @@ pub fn Ghost.new(l: cue.letters.Letters, at: Caret, words: Words, zoom: f32) -> 
 }
 
 /// Lays the text out, cut after a word when it would take too many lines.
-priv fn kept(l: cue.letters.Letters, text: str, face: cue.letters.Face, size: f32, setting: cue.letters.Setting) -> cue.letters.Laid needs { cue.com.Ole, std.Unsafe } fails { cue.com.Error } {
+priv fn kept(l: graft.letters.Letters, text: str, face: graft.letters.Face, size: f32, setting: graft.letters.Setting) -> graft.letters.Laid needs { graft.com.Ole, std.Unsafe } fails { graft.com.Error } {
     let words = " $text"
     let laid = l.lay(words, face, size, setting)?
     while laid.lines > MOST_LINES {
@@ -145,18 +145,18 @@ pub fn shortened(text: str, units: u64) -> str {
     "${if end > 0 { out[0..end].clone() } else { out }}…"
 }
 
-priv fn Ghost.keys(mut g: Ghost, l: cue.letters.Letters, main: cue.letters.Laid, size: f32, face: cue.letters.Face, aside: str, hint: str) needs { cue.com.Ole, std.Unsafe } fails { cue.com.Error } {
+priv fn Ghost.keys(mut g: Ghost, l: graft.letters.Letters, main: graft.letters.Laid, size: f32, face: graft.letters.Face, aside: str, hint: str) needs { graft.com.Ole, std.Unsafe } fails { graft.com.Error } {
     let units: u32 = 0
     for one in main.each_line() { units += one.units }
     let (x, y) = main.place(units)
-    let small = cue.letters.Face { family: "Segoe UI", weight: 600 }
+    let small = graft.letters.Face { family: "Segoe UI", weight: 600 }
     let small_size = std.f32.max(9.0 * g.scale, size * 0.74)
-    let tab = l.lay("Tab", small, small_size, cue.letters.Setting {})?
+    let tab = l.lay("Tab", small, small_size, graft.letters.Setting {})?
     let cap = tab.width + 12.0 * g.scale
     let both = cap * 2.0 + 3.0 * g.scale
-    let plain = cue.letters.Setting {}
-    let after: Option<cue.letters.Laid> = if aside.is_empty() { .None } else { .Some(l.lay(aside, face, size, plain)?) }
-    let last: Option<cue.letters.Laid> = if hint.is_empty() { .None } else { .Some(l.lay(hint, face, size, plain)?) }
+    let plain = graft.letters.Setting {}
+    let after: Option<graft.letters.Laid> = if aside.is_empty() { .None } else { .Some(l.lay(aside, face, size, plain)?) }
+    let last: Option<graft.letters.Laid> = if hint.is_empty() { .None } else { .Some(l.lay(hint, face, size, plain)?) }
     let pieces: Vec<f32> = []
     if after is .Some(a) { pieces.push(a.width) }
     pieces.push(both)
@@ -172,15 +172,15 @@ priv fn Ghost.keys(mut g: Ghost, l: cue.letters.Letters, main: cue.letters.Laid,
     let top = row.to_f32() * g.line + ((g.line - high) / 2.0).round()
     for i in 0..2u64 {
         let left = from + i.to_f32() * (cap + 3.0 * g.scale)
-        g.caps.push(Cap { area: cue.canvas.Box { left, top, right: left + cap, bottom: top + high }, label: tab })
+        g.caps.push(Cap { area: graft.canvas.Box { left, top, right: left + cap, bottom: top + high }, label: tab })
     }
     if last is .Some(a) { g.hint = .Some((a, places[next + 1].0, raised(a, g.line, places[next + 1].1))) }
     g.lines = std.num.max(main.lines, places[places.len() - 1].1 + 1)
 }
 
-priv fn raised(laid: cue.letters.Laid, line: f32, row: u32) -> f32 { (row.to_f32() * line + (line - laid.height) / 2.0).round() }
+priv fn raised(laid: graft.letters.Laid, line: f32, row: u32) -> f32 { (row.to_f32() * line + (line - laid.height) / 2.0).round() }
 
-pub fn Ghost.drop(g: Ghost) needs { cue.com.Ole, std.Unsafe } {
+pub fn Ghost.drop(g: Ghost) needs { graft.com.Ole, std.Unsafe } {
     if g.text is .Some(t) { t.drop() }
     if g.aside is .Some((t, _, _)) { t.drop() }
     if g.hint is .Some((t, _, _)) { t.drop() }
@@ -188,20 +188,20 @@ pub fn Ghost.drop(g: Ghost) needs { cue.com.Ole, std.Unsafe } {
 }
 
 /// Draws one moment. `lit` caps are red since `lit_at`. Tells whether the picture still changes.
-pub fn Ghost.draw(g: Ghost, c: cue.canvas.Canvas, since: i64, now: i64, lit: u64, lit_at: i64) -> bool needs { cue.com.Ole, std.Unsafe } {
+pub fn Ghost.draw(g: Ghost, c: graft.canvas.Canvas, since: i64, now: i64, lit: u64, lit_at: i64) -> bool needs { graft.com.Ole, std.Unsafe } {
     let (wide, high) = (g.width.to_f32(), g.height.to_f32())
     let first = std.f32.min((g.indent + 2.0 * g.scale).round(), wide)
-    c.fill(cue.canvas.Box { left: first, top: 0.0, right: wide, bottom: g.line }, 0.0, g.back)
+    c.fill(graft.canvas.Box { left: first, top: 0.0, right: wide, bottom: g.line }, 0.0, g.back)
     if high > g.line {
-        c.fill(cue.canvas.Box { left: 0.0, top: g.line, right: wide, bottom: high }, 6.0 * g.scale, g.back)
-        c.fill(cue.canvas.Box { left: 0.0, top: g.line, right: wide, bottom: std.f32.min(g.line * 1.5, high) }, 0.0, g.back)
+        c.fill(graft.canvas.Box { left: 0.0, top: g.line, right: wide, bottom: high }, 6.0 * g.scale, g.back)
+        c.fill(graft.canvas.Box { left: 0.0, top: g.line, right: wide, bottom: std.f32.min(g.line * 1.5, high) }, 0.0, g.back)
     }
     if g.dots is .Some(size) {
         for i in 0..3i64 {
             let left = g.indent + size * (1.6 + i.to_f32() * 1.7)
-            let seen = 0.25 + 0.75 * cue.motion.swing(since + i * 140, now, 420)
+            let seen = 0.25 + 0.75 * graft.motion.swing(since + i * 140, now, 420)
             let top = (g.line - size) / 2.0
-            c.fill(cue.canvas.Box { left, top, right: left + size, bottom: top + size }, size / 2.0, cue.canvas.RED.faded(seen))
+            c.fill(graft.canvas.Box { left, top, right: left + size, bottom: top + size }, size / 2.0, graft.canvas.RED.faded(seen))
         }
         return true
     }
@@ -209,15 +209,15 @@ pub fn Ghost.draw(g: Ghost, c: cue.canvas.Canvas, since: i64, now: i64, lit: u64
     for part in [g.aside, g.hint] {
         if part is .Some((t, x, y)) { c.text(t, x, y, g.ink.faded(0.32)) }
     }
-    let red = cue.motion.part(lit_at, now, LIT_MS)
+    let red = graft.motion.part(lit_at, now, LIT_MS)
     for i in 0..g.caps.len() { cap(c, g.caps[i], g.ink, g.back, if i < lit { red } else { 0.0 }, 2.0 * g.scale, g.scale) }
-    let shown = cue.motion.settled(since, now, REVEAL_MS)
+    let shown = graft.motion.settled(since, now, REVEAL_MS)
     if g.reveals && shown < 1.0 { veil(g, c, shown) }
     (g.reveals && shown < 1.0) || (lit > 0 && red < 1.0)
 }
 
 /// Covers what the reveal has not reached yet, with a soft edge.
-priv fn veil(g: Ghost, c: cue.canvas.Canvas, shown: f32) needs { cue.com.Ole, std.Unsafe } {
+priv fn veil(g: Ghost, c: graft.canvas.Canvas, shown: f32) needs { graft.com.Ole, std.Unsafe } {
     let wide = g.width.to_f32()
     let from = if g.lines > 1 { 0.0 } else { std.f32.min(g.indent / wide, 0.95) }
     let edge = std.f32.lerp(from, 1.0, shown) * wide
@@ -229,17 +229,17 @@ priv fn veil(g: Ghost, c: cue.canvas.Canvas, shown: f32) needs { cue.com.Ole, st
         if right <= left { continue }
         let color = g.back.faded((i + 1).to_f32() / (SOFT_STEPS + 1).to_f32())
         let split = std.f32.max(left, (g.indent + 2.0 * g.scale).round())
-        if right > split { c.fill(cue.canvas.Box { left: split, top: 0.0, right, bottom: g.line }, 0.0, color) }
-        if g.lines > 1 { c.fill(cue.canvas.Box { left, top: g.line, right, bottom: g.height.to_f32() }, 0.0, color) }
+        if right > split { c.fill(graft.canvas.Box { left: split, top: 0.0, right, bottom: g.line }, 0.0, color) }
+        if g.lines > 1 { c.fill(graft.canvas.Box { left, top: g.line, right, bottom: g.height.to_f32() }, 0.0, color) }
     }
 }
 
 /// One key, more or less red.
-pub fn cap(c: cue.canvas.Canvas, one: Cap, ink: cue.canvas.Color, back: cue.canvas.Color, red: f32, corner: f32, scale: f32) needs { cue.com.Ole, std.Unsafe } {
+pub fn cap(c: graft.canvas.Canvas, one: Cap, ink: graft.canvas.Color, back: graft.canvas.Color, red: f32, corner: f32, scale: f32) needs { graft.com.Ole, std.Unsafe } {
     let plain = back.toward(ink, if back.light() < 0.5 { 0.13 } else { 0.06 })
-    c.fill(one.area, corner, plain.toward(cue.canvas.RED, red))
+    c.fill(one.area, corner, plain.toward(graft.canvas.RED, red))
     c.outline(one.area, corner, ink.faded(0.18 * (1.0 - red)), std.f32.max(1.0, scale.floor()))
     let x = one.area.left + (one.area.right - one.area.left - one.label.width) / 2.0
     let y = one.area.top + (one.area.bottom - one.area.top - one.label.height) / 2.0
-    c.text(one.label, x, y, ink.faded(0.6).toward(cue.canvas.ON_RED, red))
+    c.text(one.label, x, y, ink.faded(0.6).toward(graft.canvas.ON_RED, red))
 }

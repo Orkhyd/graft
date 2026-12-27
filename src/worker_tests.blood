@@ -1,4 +1,4 @@
-namespace cue.worker
+namespace graft.worker
 
 test "a conversation keeps its end and a page its start, cut between letters" {
     let long = std.text.repeat("é", 7001)

@@ -1,4 +1,4 @@
-namespace cue.letters
+namespace graft.letters
 
 test "an unknown font gets one of its kind" {
     assert families("Inter Variable") == ["Inter Variable", "Inter", "Segoe UI Variable Text", "Segoe UI"]

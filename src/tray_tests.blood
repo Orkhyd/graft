@@ -1,4 +1,4 @@
-namespace cue.tray
+namespace graft.tray
 
 test "the paused icon keeps light and dark apart" {
     assert greyed(0, 0, 0) == 0
@@ -7,7 +7,7 @@ test "the paused icon keeps light and dark apart" {
     assert greyed(220, 31, 58) < 110
 }
 
-test "the tip says when Cue is paused" {
-    assert tip(true) == "Cue (paused)"
-    assert tip(false) == "Cue"
+test "the tip says when Graft is paused" {
+    assert tip(true) == "Graft (paused)"
+    assert tip(false) == "Graft"
 }

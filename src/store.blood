@@ -1,4 +1,4 @@
-namespace cue.store
+namespace graft.store
 
 const LONGEST_TITLE: u64 = 300
 const LONGEST_TEXT: u64 = 8000
@@ -38,8 +38,8 @@ pub fn Error.text(e: Error) -> str {
 }
 
 pub struct Store {
-    priv db: cue.sqlite.Connection
-    pub rules: cue.privacy.Rules
+    priv db: graft.sqlite.Connection
+    pub rules: graft.privacy.Rules
     priv path: str
     priv key: [u8; 32]
     priv nonce: Vec<u8>
@@ -60,7 +60,7 @@ priv fn kind_from(text: str) -> Kind {
 }
 
 /// Reads the whole store into memory. A missing file is a new store.
-pub fn Store.open(path: str, key: [u8; 32], move rules: cue.privacy.Rules) -> Store needs { std.sys.Fs } fails { Error } {
+pub fn Store.open(path: str, key: [u8; 32], move rules: graft.privacy.Rules) -> Store needs { std.sys.Fs } fails { Error } {
     let (nonce, image) = read(path, key)?
     Store { db: opened(image)?, rules, path: path.clone(), key, nonce, saved: 0 }
 }
@@ -68,12 +68,12 @@ pub fn Store.open(path: str, key: [u8; 32], move rules: cue.privacy.Rules) -> St
 /// Takes over what another process saved. What this one did not save is lost.
 pub fn Store.reload(mut s: Store) needs { std.sys.Fs } fails { Error } {
     let (nonce, image) = read(s.path, s.key)?
-    cue.sqlite.Connection.close(std.mem.replace(mut s.db, opened(image)?))
+    graft.sqlite.Connection.close(std.mem.replace(mut s.db, opened(image)?))
     s.nonce = nonce
     s.saved = 0
 }
 
-pub fn Store.close(move s: Store) { cue.sqlite.Connection.close(move s.db) }
+pub fn Store.close(move s: Store) { graft.sqlite.Connection.close(move s.db) }
 
 pub fn Store.is_changed(s: Store) -> bool { s.db.writes() != s.saved }
 
@@ -99,9 +99,9 @@ pub fn Store.save(mut s: Store) needs { std.sys.Fs, std.sys.Random } fails { Err
     s.saved = writes
 }
 
-priv fn opened(image: Vec<u8>) -> cue.sqlite.Connection fails { Error } {
+priv fn opened(image: Vec<u8>) -> graft.sqlite.Connection fails { Error } {
     try {
-        let db = cue.sqlite.Connection.open(image)?
+        let db = graft.sqlite.Connection.open(image)?
         if image.is_empty() { db.script(TABLES)? }
         db
     } catch { e => fail Error.Database(e.why) }
@@ -137,7 +137,7 @@ priv fn stamp(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
 }
 
 /// Adds or refreshes `items` and returns how many the rules let in.
-pub fn Store.add_all(mut s: Store, items: [Item], settings: cue.settings.Settings, now_ms: i64) -> u64 fails { Error } {
+pub fn Store.add_all(mut s: Store, items: [Item], settings: graft.settings.Settings, now_ms: i64) -> u64 fails { Error } {
     if settings.paused { return 0 }
     let oldest = cutoff(settings, now_ms)
     let kept: u64 = 0
@@ -154,12 +154,12 @@ pub fn Store.add_all(mut s: Store, items: [Item], settings: cue.settings.Setting
     kept
 }
 
-pub fn cutoff(settings: cue.settings.Settings, now_ms: i64) -> i64 { now_ms - settings.retention_days * cue.query.DAY }
+pub fn cutoff(settings: graft.settings.Settings, now_ms: i64) -> i64 { now_ms - settings.retention_days * graft.query.DAY }
 
-priv fn hour(at: i64) -> i64 { std.i64.div_floor(at, cue.query.HOUR) * cue.query.HOUR }
+priv fn hour(at: i64) -> i64 { std.i64.div_floor(at, graft.query.HOUR) * graft.query.HOUR }
 
-priv fn Store.add(mut s: Store, e: Item, settings: cue.settings.Settings, oldest: i64) -> bool fails { cue.sqlite.Error } {
-    if e.at < oldest || cue.settings.named(settings.excluded_apps, e.app) || s.rules.is_private_window(e.title) { return false }
+priv fn Store.add(mut s: Store, e: Item, settings: graft.settings.Settings, oldest: i64) -> bool fails { graft.sqlite.Error } {
+    if e.at < oldest || graft.settings.named(settings.excluded_apps, e.app) || s.rules.is_private_window(e.title) { return false }
     let url = ""
     if e.kind is .Web {
         let .Some(clean) = s.rules.clean_url(e.url, settings.excluded_hosts) else { return false }
@@ -197,7 +197,7 @@ priv fn Store.add(mut s: Store, e: Item, settings: cue.settings.Settings, oldest
     true
 }
 
-priv fn Store.index(mut s: Store, id: i64, title: str, url: str, text: str) fails { cue.sqlite.Error } {
+priv fn Store.index(mut s: Store, id: i64, title: str, url: str, text: str) fails { graft.sqlite.Error } {
     s.db.run("INSERT INTO words(rowid,title,url,text) VALUES(?1,?2,?3,?4)", [.Int(id), .Text(title), .Text(url), .Text(text)])?
 }
 
@@ -215,7 +215,7 @@ priv fn clipped(s: str, longest: u64) -> str {
 
 const COLUMNS: str = "i.id,i.kind,i.app,i.title,i.url,i.text,i.last_seen"
 
-priv fn stored(row: cue.sqlite.Row) -> Stored {
+priv fn stored(row: graft.sqlite.Row) -> Stored {
     Stored { id: row.int(0), kind: kind_from(row.text(1)), app: row.text(2), title: row.text(3), url: row.text(4), text: row.text(5), last_seen: row.int(6) }
 }
 
@@ -283,7 +283,7 @@ pub fn Store.count_kind(mut s: Store, kind: Kind) -> u64 fails { Error } {
 /// The value kept under `name`, or 0.
 pub fn Store.mark(mut s: Store, name: str) -> i64 fails { Error } { s.number("SELECT value FROM marks WHERE name=?1", [.Text(name)])? }
 
-priv fn Store.number(mut s: Store, sql: str, params: [cue.sqlite.Param]) -> i64 fails { Error } {
+priv fn Store.number(mut s: Store, sql: str, params: [graft.sqlite.Param]) -> i64 fails { Error } {
     try { s.db.number(sql, params)? ?? 0 } catch { e => fail Error.Database(e.why) }
 }
 
@@ -292,7 +292,7 @@ pub fn Store.set_mark(mut s: Store, name: str, value: i64) fails { Error } {
 }
 
 /// Forgets what was last seen before the retention.
-pub fn Store.trim(mut s: Store, settings: cue.settings.Settings, now_ms: i64) fails { Error } {
+pub fn Store.trim(mut s: Store, settings: graft.settings.Settings, now_ms: i64) fails { Error } {
     let oldest = cutoff(settings, now_ms)
     try {
         s.db.run("BEGIN", [])?

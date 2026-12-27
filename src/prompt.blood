@@ -1,4 +1,4 @@
-namespace cue.prompt
+namespace graft.prompt
 
 priv const CODEX_HINT: str = "Ask Codex to do anything"
 

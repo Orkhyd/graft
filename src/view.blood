@@ -1,4 +1,4 @@
-namespace cue.view
+namespace graft.view
 
 pub shareable extern service Displays {
     fn monitor(place: u64, otherwise: u32) -> u64 = "MonitorFromPoint";
@@ -7,15 +7,15 @@ pub shareable extern service Displays {
     fn parameter(action: u32, a: u32, at: u64, b: u32) -> i32 = "SystemParametersInfoW";
 }
 
-enum Scene { Nothing, Inside { ghost: cue.ghost.Ghost }, Beside { label: cue.label.Label } }
+enum Scene { Nothing, Inside { ghost: graft.ghost.Ghost }, Beside { label: graft.label.Label } }
 
 @derive(Copy, Eq)
 enum Phase { Here, Leaving { since: i64, long: i64, delay: i64, rise: f32 } }
 
-/// The one thing Cue shows, and how it moves.
+/// The one thing Graft shows, and how it moves.
 pub struct View {
-    canvas: cue.canvas.Canvas
-    letters: cue.letters.Letters
+    canvas: graft.canvas.Canvas
+    letters: graft.letters.Letters
     zoom: f32
     moves: bool
     scene: Scene = .Nothing
@@ -28,35 +28,35 @@ pub struct View {
     until: Option<i64> = .None
 }
 
-pub fn View.new(window: u64, own_font: str, zoom: f32) -> Option<View> needs { cue.canvas.Direct, Displays, cue.com.Ole, std.Unsafe } {
-    let .Some(canvas) = cue.canvas.Canvas.new(window) else { return .None }
-    let .Some(letters) = cue.letters.Letters.new(own_font) else { return .None }
-    let at = cue.com.Ole.alloc(8)
+pub fn View.new(window: u64, own_font: str, zoom: f32) -> Option<View> needs { graft.canvas.Direct, Displays, graft.com.Ole, std.Unsafe } {
+    let .Some(canvas) = graft.canvas.Canvas.new(window) else { return .None }
+    let .Some(letters) = graft.letters.Letters.new(own_font) else { return .None }
+    let at = graft.com.Ole.alloc(8)
     if at == 0 { return .None }
-    defer cue.com.Ole.free(at)
-    cue.win.put<u64>(at, 1)
+    defer graft.com.Ole.free(at)
+    graft.win.put<u64>(at, 1)
     Displays.parameter(0x1042, 0, at, 0)
-    .Some(View { canvas, letters, zoom, moves: cue.win.take<u32>(at) != 0 })
+    .Some(View { canvas, letters, zoom, moves: graft.win.take<u32>(at) != 0 })
 }
 
 /// The part of the screen around `x`, `y` that apps may use, and its scale.
-pub fn screen_at(x: i32, y: i32) -> (cue.win.Rect, f32) needs { Displays, cue.com.Ole, std.Unsafe } {
-    let whole = cue.win.Rect { left: 0, top: 0, right: 1920, bottom: 1080 }
-    let at = cue.com.Ole.alloc(40)
+pub fn screen_at(x: i32, y: i32) -> (graft.win.Rect, f32) needs { Displays, graft.com.Ole, std.Unsafe } {
+    let whole = graft.win.Rect { left: 0, top: 0, right: 1920, bottom: 1080 }
+    let at = graft.com.Ole.alloc(40)
     if at == 0 { return (whole, 1.0) }
-    defer cue.com.Ole.free(at)
-    cue.win.put(at, cue.tray.Point { x, y })
-    let monitor = Displays.monitor(cue.win.take<u64>(at), 2)
-    cue.win.put<u32>(at, 40)
+    defer graft.com.Ole.free(at)
+    graft.win.put(at, graft.tray.Point { x, y })
+    let monitor = Displays.monitor(graft.win.take<u64>(at), 2)
+    graft.win.put<u32>(at, 40)
     if Displays.details(monitor, at) == 0 { return (whole, 1.0) }
     let (across, down): (u32, u32) = (96, 96)
     Displays.dpi(monitor, 0, mut across, mut down)
-    (cue.win.take<cue.win.Rect>(at + 20), across.to_f32() / 96.0)
+    (graft.win.take<graft.win.Rect>(at + 20), across.to_f32() / 96.0)
 }
 
 pub fn View.shown(v: View) -> bool { !(v.scene is .Nothing) && v.phase is .Here }
 
-priv fn View.clear(mut v: View) needs { cue.com.Ole, std.Unsafe } {
+priv fn View.clear(mut v: View) needs { graft.com.Ole, std.Unsafe } {
     match v.scene {
         .Nothing => ()
         .Inside { ghost } => ghost.drop()
@@ -70,8 +70,8 @@ priv fn View.clear(mut v: View) needs { cue.com.Ole, std.Unsafe } {
 }
 
 /// Shows `words` where the user stopped typing.
-pub fn View.inside(mut v: View, at: cue.ghost.Caret, words: cue.ghost.Words, now: i64) -> bool needs { cue.com.Ole, std.Unsafe } {
-    let .Some(ghost) = (try cue.ghost.Ghost.new(v.letters, at, words, v.zoom)).ok() else { return false }
+pub fn View.inside(mut v: View, at: graft.ghost.Caret, words: graft.ghost.Words, now: i64) -> bool needs { graft.com.Ole, std.Unsafe } {
+    let .Some(ghost) = (try graft.ghost.Ghost.new(v.letters, at, words, v.zoom)).ok() else { return false }
     let stays = v.scene is .Inside { .. } && v.phase is .Here
     v.clear()
     v.fresh = now
@@ -81,9 +81,9 @@ pub fn View.inside(mut v: View, at: cue.ghost.Caret, words: cue.ghost.Words, now
 }
 
 /// Shows `words` in a label next to `near`. With `lasts`, it goes by itself after that many milliseconds.
-pub fn View.beside(mut v: View, words: cue.label.Words, near: cue.win.Rect, lasts: Option<i64>, now: i64) -> bool needs { Displays, cue.com.Ole, std.Unsafe } {
+pub fn View.beside(mut v: View, words: graft.label.Words, near: graft.win.Rect, lasts: Option<i64>, now: i64) -> bool needs { Displays, graft.com.Ole, std.Unsafe } {
     let (area, scale) = screen_at((near.left + near.right) / 2, near.top)
-    let .Some(label) = (try cue.label.Label.new(v.letters, words, near, area, scale)).ok() else { return false }
+    let .Some(label) = (try graft.label.Label.new(v.letters, words, near, area, scale)).ok() else { return false }
     let stays = v.scene is .Beside { .. } && v.phase is .Here
     let since = if stays { v.since } else { now }
     v.clear()
@@ -113,26 +113,26 @@ pub fn View.taken(mut v: View, now: i64) {
 }
 
 /// Goes at once, because the app now shows the same text itself.
-pub fn View.finish(mut v: View, now: i64) needs { cue.win.User, cue.com.Ole, std.Unsafe } {
+pub fn View.finish(mut v: View, now: i64) needs { graft.win.User, graft.com.Ole, std.Unsafe } {
     if v.scene is .Beside { .. } {
         v.leave(now)
         return
     }
     v.clear()
-    let _ = cue.win.User.show(v.canvas.window, 0)
+    let _ = graft.win.User.show(v.canvas.window, 0)
 }
 
 /// Draws this moment. Tells in how many milliseconds the next one is due, or nothing when it is still.
-pub fn View.draw(mut v: View, clock: i64) -> Option<u32> needs { cue.canvas.Direct, cue.win.User, cue.win.Gdi, cue.com.Ole, std.Unsafe } {
+pub fn View.draw(mut v: View, clock: i64) -> Option<u32> needs { graft.canvas.Direct, graft.win.User, graft.win.Gdi, graft.com.Ole, std.Unsafe } {
     let now = if v.moves { clock } else { clock + 5000 }
     if v.until is .Some(end) && clock >= end && v.phase is .Here { v.leave(clock) }
     let (alpha, shift) = match v.phase {
-        .Here => (if v.scene is .Inside { .. } { cue.motion.part(v.since, now, 90) } else { cue.motion.settled(v.since, now, 150) }, 0.0f32)
+        .Here => (if v.scene is .Inside { .. } { graft.motion.part(v.since, now, 90) } else { graft.motion.settled(v.since, now, 150) }, 0.0f32)
         .Leaving { since, long, delay, rise } => {
-            let gone = cue.motion.settled(since + delay, now, long)
+            let gone = graft.motion.settled(since + delay, now, long)
             if gone >= 1.0 {
                 v.clear()
-                cue.win.User.show(v.canvas.window, 0)
+                graft.win.User.show(v.canvas.window, 0)
                 return .None
             }
             (1.0 - gone, rise * gone)
@@ -151,11 +151,11 @@ pub fn View.draw(mut v: View, clock: i64) -> Option<u32> needs { cue.canvas.Dire
     }
     v.canvas.end()
     let (x, y) = match v.scene {
-        .Beside { .. } => (if v.refused { cue.motion.shaken(v.fresh, now) } else { 0.0f32 }, shift + 10.0 * (1.0 - cue.motion.settled(v.since, now, 260)))
+        .Beside { .. } => (if v.refused { graft.motion.shaken(v.fresh, now) } else { 0.0f32 }, shift + 10.0 * (1.0 - graft.motion.settled(v.since, now, 260)))
         .Nothing | .Inside { .. } => (0.0f32, 0.0f32)
     }
     v.canvas.show(left + x.round().to_i32(), top + y.round().to_i32(), alpha)
-    cue.win.User.place(v.canvas.window, -1, 0, 0, 0, 0, 0x0053)
+    graft.win.User.place(v.canvas.window, -1, 0, 0, 0, 0, 0x0053)
     if going || alpha < 1.0 || !(v.phase is .Here) || now - v.fresh < 320 { return .Some(15) }
     if v.until is .Some(end) { .Some(std.num.max(end - clock, 1).to_u32()) } else { .None }
 }

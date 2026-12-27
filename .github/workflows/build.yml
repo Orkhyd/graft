@@ -48,11 +48,11 @@ jobs:
       - uses: actions/cache@v4
         with: { path: .db, key: "keys-${{ env.BLOOD }}-${{ github.run_id }}", restore-keys: "keys-${{ env.BLOOD }}-" }
       - run: blood pkg fetch
-      - run: blood --db .db build cue.main -o cue.exe
-      - run: .\cue.exe read | Out-Host
+      - run: blood --db .db build graft.main -o graft.exe
+      - run: .\graft.exe read | Out-Host
       - name: Press the real keys
         shell: powershell
         run: .\scripts\try-keys.ps1
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: cue, path: "cue.exe\nfonts\nproof/*.png" }
+        with: { name: graft, path: "graft.exe\nfonts\nproof/*.png" }

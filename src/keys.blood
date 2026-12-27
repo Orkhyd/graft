@@ -1,4 +1,4 @@
-namespace cue.keys
+namespace graft.keys
 
 pub const TAB: u32 = 0x09
 pub const ENTER: u32 = 0x0D
