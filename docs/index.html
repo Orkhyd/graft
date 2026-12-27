@@ -59,6 +59,7 @@ section>*{min-width:0}
 .two p{margin:0;padding:13px 0;border-top:1px solid var(--rule);color:var(--dim)}.two b{color:var(--ink)}
 .note{color:var(--dim);margin:30px 0 0;max-width:46em}
 pre{background:var(--panel);border-left:3px solid var(--red);padding:22px 24px;margin:0 0 22px;overflow-x:auto;font:inherit;line-height:1.85}pre i{font-style:normal;color:var(--hot)}
+.get{margin:0;font-size:22px}.get a:hover{text-decoration:none;filter:brightness(1.2)}.note.first{margin:16px 0 44px}.or{margin:0 0 14px;color:var(--dim)}
 footer{margin-top:112px;padding:28px 0 56px;border-top:1px solid var(--rule);color:var(--dim)}
 @media(max-width:860px){section{grid-template-columns:1fr}.two{grid-template-columns:1fr}}
 @media(max-width:560px){.rows>div{grid-template-columns:1fr}}
@@ -68,7 +69,7 @@ footer{margin-top:112px;padding:28px 0 56px;border-top:1px solid var(--rule);col
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="ink" x="-5%" y="-10%" width="110%" height="150%"><feTurbulence type="fractalNoise" baseFrequency=".045 .06" numOctaves="2" seed="5" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="6" xChannelSelector="R" yChannelSelector="G"/></filter></svg>
 <header class="page" id="show">
-<nav><a href="https://github.com/Orkhyd/graft">github ↗</a></nav>
+<nav><a href="https://github.com/Orkhyd/graft/releases/latest/download/Graft-windows.zip">download</a><a href="https://github.com/Orkhyd/graft">github ↗</a></nav>
 <h1><img class="stock" src="stock.webp" width="1280" height="323" alt="Graft"><img class="scion" src="scion.webp" width="320" height="323" alt=""></h1>
 <p class="lead">your <span class="stamp">next line</span>, grown from what you write.<br>it finds the <span class="stamp">link you half remember</span> and <span class="stamp">finishes the sentence</span> you started,<br>in any prompt or message on Windows.</p>
 <p class="warn"><em>a graft</em> joins a new shoot to a cut stem, and the two grow on as one.</p>
@@ -97,12 +98,14 @@ footer{margin-top:112px;padding:28px 0 56px;border-top:1px solid var(--rule);col
 <div><div class="k">the memory</div><p>one file, encrypted whole before it reaches the disk.<span>search answers in a fraction of a second, over tens of thousands of visits.</span></p></div>
 <div><div class="k">every push</div><p>real keys are pressed in a chat, in a browser and in the tray.<span>on GitHub's own Windows, before you get it.</span></p></div>
 </div></section>
-<section><div class="rail"><h2>Run it</h2><p>no installer yet: you build it from the source. needs Windows, <a href="https://github.com/anomalyco/blood">Blood</a> 0.0.24, Clang, the Visual C++ tools with the Windows SDK, and Claude Code for the completions.</p></div>
-<div><pre>git clone <i>https://github.com/Orkhyd/graft</i>
+<section><div class="rail"><h2>Run it</h2><p>for Windows 10 and 11. the completions need Claude Code; finding links does not.</p></div>
+<div><p class="get"><a class="stamp" href="https://github.com/Orkhyd/graft/releases/latest/download/Graft-windows.zip">download graft</a></p>
+<p class="note first">extract it, then open graft.exe. it is not signed, so Windows warns once: “More info”, then “Run anyway”.</p>
+<p class="or">or build it, with <a href="https://github.com/anomalyco/blood">Blood</a> 0.0.24, Clang and the Windows SDK:</p>
+<pre>git clone <i>https://github.com/Orkhyd/graft</i>
 cd graft
 blood pkg fetch
-blood build graft.main -o graft.exe
-.\graft.exe</pre><a href="https://github.com/Orkhyd/graft">source on GitHub ↗</a></div></section>
+blood build graft.main -o graft.exe</pre><a href="https://github.com/Orkhyd/graft">source on GitHub ↗</a></div></section>
 </main>
 <footer class="page">it began as <a href="https://orkhyd.github.io/cue/">Cue</a>, after <a href="https://github.com/LucasDuys/athren-recall">Athren Recall</a> for macOS by Lucas Duys. the wet red look is borrowed from <a href="https://blood-lang.org">Blood</a>, no affiliation. MIT. <a href="licences.txt">licences</a></footer>
 <script>
