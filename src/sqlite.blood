@@ -1,0 +1,127 @@
+namespace cue.sqlite
+
+const WRITER: u32 = 6
+
+/// A database in private memory. It is the C face of bsqlite, because only that one can hand out the whole image.
+pub struct Connection { priv db: u64, priv statements: Map<str, u64> }
+pub enum Param { Int(i64), Text(view str) }
+@derive(Copy)
+pub struct Row { priv statement: u64 }
+pub struct Error { pub code: i32, pub why: str }
+
+/// An empty `image` makes a new database.
+pub fn Connection.open(image: [u8]) -> Connection fails { Error } {
+    let db: u64 = 0
+    let code = provide { std.sys.Fs.Empty } { bsqlite.c_bs_open_image(image, WRITER, mut db) }
+    if code < 0 { fail Error { code, why: "The database cannot be read." } }
+    Connection { db, statements: Map.new() }
+}
+
+pub fn Connection.close(move c: Connection) {
+    c.forget()
+    provide { std.sys.Fs.Empty } { let _ = bsqlite.c_bs_close(c.db) }
+}
+
+/// Runs a script without parameters.
+pub fn Connection.script(mut c: Connection, sql: str) fails { Error } {
+    c.forget()
+    let code = provide { std.sys.Fs.Empty, std.sys.Clock.Fixed } { bsqlite.c_bs_exec(c.db, sql) }
+    good(c.db, code)?
+}
+
+pub fn Connection.run(mut c: Connection, sql: str, params: [Param]) fails { Error } { c.each(sql, params, { _ => () })? }
+
+/// Calls `visit` for every row.
+pub fn Connection.each(mut c: Connection, sql: str, params: [Param], visit: Row -> ()) fails { Error } {
+    let statement = c.prepared(sql)?
+    for i in 0..params.len() {
+        let index = i.to_u32() + 1
+        good(statement, match params[i] {
+            .Int(n) => bsqlite.c_bs_bind_int64(statement, index, n),
+            .Text(s) => bsqlite.c_bs_bind_text(statement, index, s),
+        })?
+    }
+    let code = step(statement)
+    while code == bsqlite.ABI_ROW {
+        visit(Row { statement })
+        code = step(statement)
+    }
+    let result = try good(statement, code)
+    provide { std.sys.Fs.Empty } { let _ = bsqlite.c_bs_reset(statement) }
+    result?
+}
+
+pub fn Connection.number(mut c: Connection, sql: str, params: [Param]) -> Option<i64> fails { Error } {
+    let out: Option<i64> = .None
+    c.each(sql, params, { row => out = .Some(row.int(0)) })?
+    out
+}
+
+pub fn Connection.last_id(c: Connection) -> i64 {
+    let id: i64 = 0
+    let _ = bsqlite.c_bs_last_insert_rowid(c.db, mut id)
+    id
+}
+
+/// How many rows were written since the database was opened.
+pub fn Connection.writes(c: Connection) -> i64 {
+    let n: i64 = 0
+    let _ = bsqlite.c_bs_total_changes(c.db, mut n)
+    n
+}
+
+pub fn Connection.image(mut c: Connection) -> Vec<u8> fails { Error } {
+    c.forget()
+    let size: u64 = 0
+    let none: [u8; 0] = []
+    good(c.db, provide { std.sys.Fs.Empty } { bsqlite.c_bs_export_image(c.db, mut none, mut size) })?
+    let out = Vec.filled<u8>(size, 0)
+    good(c.db, provide { std.sys.Fs.Empty } { bsqlite.c_bs_export_image(c.db, mut out, mut size) })?
+    out
+}
+
+pub fn Row.int(r: Row, column: u32) -> i64 {
+    let n: i64 = 0
+    let _ = bsqlite.c_bs_column_int64(r.statement, column, mut n)
+    n
+}
+
+pub fn Row.real(r: Row, column: u32) -> f64 {
+    let n: f64 = 0.0
+    let _ = bsqlite.c_bs_column_double(r.statement, column, mut n)
+    n
+}
+
+pub fn Row.text(r: Row, column: u32) -> str {
+    let small = [0u8; 512]
+    let size: u64 = 0
+    let _ = bsqlite.c_bs_column_text(r.statement, column, mut small, mut size)
+    if size <= 512 { return std.text.from_utf8_lossy(small[0..size]) }
+    let large = Vec.filled<u8>(size, 0)
+    let _ = bsqlite.c_bs_column_text(r.statement, column, mut large, mut size)
+    std.text.from_utf8_lossy(large)
+}
+
+priv fn step(statement: u64) -> i32 { provide { std.sys.Fs.Empty, std.sys.Clock.Fixed } { bsqlite.c_bs_step(statement) } }
+
+priv fn good(handle: u64, code: i32) fails { Error } {
+    if code >= 0 { return }
+    let text = [0u8; 200]
+    let size: u64 = 0
+    let _ = bsqlite.c_bs_errmsg(handle, mut text, mut size)
+    fail Error { code, why: std.text.from_utf8_lossy(text[0..std.num.min(size, 200)]) }
+}
+
+priv fn Connection.prepared(mut c: Connection, sql: str) -> u64 fails { Error } {
+    if c.statements.get_cloned(sql) is .Some(known) { return known }
+    let statement: u64 = 0
+    good(c.db, provide { std.sys.Fs.Empty } { bsqlite.c_bs_prepare(c.db, sql, mut statement) })?
+    c.statements.insert(sql.clone(), statement)
+    statement
+}
+
+/// A script, an export and a close need a database without open statements.
+priv fn Connection.forget(mut c: Connection) {
+    for statement in c.statements.values() { provide { std.sys.Fs.Empty } { let _ = bsqlite.c_bs_finalize(statement) } }
+    c.statements.clear()
+}

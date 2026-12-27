@@ -2,8 +2,6 @@ namespace cue.ask
 
 const STEP_NS: u64 = 50_000_000
 const LIMIT_NS: u64 = 45_000_000_000
-const HIDDEN: str = "[hidden]"
-
 const CHAT_RULES: str = "You finish a message that the user is typing in a chat, a mail or a post. You get the screen and the draft.
 Return only the text that comes right after the draft, so that draft + your text is the whole message. Do not repeat the draft.
 With an empty draft, return a whole reply to the last message from someone else.
@@ -32,69 +30,19 @@ pub struct Question {
 }
 pub struct Error { pub why: str }
 
-const SECRET_STARTS: [str; 14] = ["sk-", "sk_live_", "sk_test_", "ghp_", "gho_", "ghs_", "github_pat_", "xoxb-", "xoxp-", "glpat-", "AIza", "AKIA", "eyJ", "npm_"]
-const SECRET_NAMES: [str; 14] = ["password", "passwd", "passphrase", "mot de passe", "mdp", "pwd", "secret", "token", "api key", "api_key", "apikey", "access key", "authorization", "bearer"]
-
-/// `text` without the words that look like keys, and without what follows a word such as `password:`.
-pub fn scrubbed(text: str) -> str {
-    let lines: Vec<str> = []
-    let in_key = false
-    for line in text.split("\n") {
-        if line.contains("PRIVATE KEY-----") {
-            in_key = line.contains("BEGIN")
-            lines.push(HIDDEN.clone())
-            continue
-        }
-        if in_key { continue }
-        lines.push(scrubbed_line(line))
-    }
-    std.text.join(lines, "\n")
-}
-
-priv fn scrubbed_line(line: str) -> str {
-    let small = std.text.lower(line)
-    for name in SECRET_NAMES {
-        if !small.contains(name) { continue }
-        for mark in [":", "="] {
-            let at = std.text.find(line, mark) ?? line.len()
-            let named = std.text.find(small, name) ?? 0
-            if at < line.len() && at > named { return "${line[0..at + 1]} $HIDDEN" }
-        }
-    }
-    let words: Vec<str> = []
-    for word in line.split(" ") { words.push(if is_secret(word) { HIDDEN.clone() } else { word.clone() }) }
-    std.text.join(words, " ")
-}
-
-priv fn is_letter(b: u8) -> bool { (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') }
-
-priv fn is_secret(word: str) -> bool {
-    for start in SECRET_STARTS {
-        let at = std.text.find(word, start) ?? word.len()
-        if word.len() - at >= 15 && (at == 0 || !is_letter(word.byte(at - 1))) { return true }
-    }
-    let at = std.text.find(word, "://") ?? word.len()
-    let digits = 0u64
-    for c in word.chars() {
-        let code: u32 = c
-        if code >= 0x30 && code <= 0x39 { digits += 1 }
-    }
-    (at < word.len() && word.contains("@") && word[at + 3..word.len()].contains(":")) || (digits >= 13 && digits <= 19 && digits == word.len())
-}
-
 /// What Claude reads.
-pub fn prompt(q: Question) -> str {
+pub fn prompt(q: Question, rules: cue.privacy.Rules) -> str {
     let avoid = ""
     for u in q.unwanted { avoid.push("\n<unwanted>${u.trim()}</unwanted>") }
     if !avoid.is_empty() {
         avoid = "\n\nThe user rejected the completions below: they mean something else. Rewording them is wrong. Continue the draft with another intention, one that none of these has (another action, question, answer or subject that fits the screen):$avoid"
     }
-    let screen = scrubbed(q.screen)
-    "App: ${q.app}\nWindow: ${scrubbed(q.title)}\n\n<screen>\n$screen\n</screen>\n\n<draft>${scrubbed(q.draft)}</draft>$avoid"
+    let screen = rules.scrub(q.screen)
+    "App: ${q.app}\nWindow: ${rules.scrub(q.title)}\n\n<screen>\n$screen\n</screen>\n\n<draft>${rules.scrub(q.draft)}</draft>$avoid"
 }
 
 /// The words after the draft. It gives up early when `stop` says so.
-pub fn claude(q: Question, stop: () -> bool) -> str needs { std.sys.Process, std.sys.Env } fails { Error } {
+pub fn claude(q: Question, rules: cue.privacy.Rules, stop: () -> bool) -> str needs { std.sys.Process, std.sys.Env } fails { Error } {
     let cmd = std.sys.command("claude.exe")
     for a in ["-p", "--model", q.model.clone(), "--tools", "", "--strict-mcp-config", "--safe-mode", "--no-session-persistence", "--system-prompt"] {
         std.sys.arg(mut cmd, a)
@@ -106,7 +54,7 @@ pub fn claude(q: Question, stop: () -> bool) -> str needs { std.sys.Process, std
         for (name, value) in std.sys.Env.vars() { if name != "CLAUDE_CONFIG_DIR" { env.push("$name=$value") } }
         cmd.env = .Some(env)
     }
-    let output = try { answered(cmd, prompt(q), stop)? } catch { std.sys.IoError { .. } => fail Error { why: "Claude Code could not be started." } }
+    let output = try { answered(cmd, prompt(q, rules), stop)? } catch { std.sys.IoError { .. } => fail Error { why: "Claude Code could not be started." } }
     let .Some(done) = output else { fail Error { why: "Claude took too long." } }
     if done.status is .Code(0) { return cue.prompt.continuation(q.draft, done.stdout) }
     fail Error { why: "Claude: ${cue.prompt.one_line(done.stdout)}" }

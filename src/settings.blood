@@ -1,6 +1,11 @@
 namespace cue.settings
+
 pub struct Settings {
     pub paused: bool = false
+    pub retention_days: i64 = 90
+    pub import_browser_history: bool = true
+    pub import_agent_prompts: bool = true
+    pub capture_page_text: bool = true
     pub replies: bool = true
     pub reply_model: str = "haiku"
     pub suggestion_size: f64 = 1.0
@@ -13,7 +18,74 @@ pub struct Settings {
     pub chat_apps: Vec<str> = ["Discord", "Slack", "ms-teams", "WhatsApp", "WhatsApp.Root", "Signal", "Telegram", "olk", "OUTLOOK"]
     pub browser_apps: Vec<str> = ["chrome", "msedge", "brave", "vivaldi", "chromium", "firefox", "zen", "librewolf"]
 }
-pub fn named(list: [str], app: str) -> bool {
+
+pub struct Error { pub why: str }
+
+/// The defaults when `text` cannot be read. That also drops the user's exclusions: use `parse_strict` before anything is stored.
+pub fn parse(text: str) -> Settings { parse_strict(text) ?? Settings {} }
+
+pub fn parse_strict(text: str) -> Settings fails { Error } {
+    let v = object(text)?
+    let usual = Settings {}
+    Settings {
+        paused: flag(v, "Paused", usual.paused)?,
+        retention_days: whole(v, "RetentionDays", usual.retention_days)?,
+        import_browser_history: flag(v, "ImportBrowserHistory", usual.import_browser_history)?,
+        import_agent_prompts: flag(v, "ImportAgentPrompts", usual.import_agent_prompts)?,
+        capture_page_text: flag(v, "CapturePageText", usual.capture_page_text)?,
+        replies: flag(v, "Replies", usual.replies)?,
+        reply_model: words(v, "ReplyModel", usual.reply_model)?,
+        suggestion_size: number(v, "SuggestionSize", usual.suggestion_size)?,
+        claude_config_dir: words(v, "ClaudeConfigDir", usual.claude_config_dir)?,
+        excluded_hosts: list(v, "ExcludedHosts", usual.excluded_hosts)?,
+        excluded_apps: list(v, "ExcludedApps", usual.excluded_apps)?,
+        agent_apps: list(v, "AgentApps", usual.agent_apps)?,
+        agent_hosts: list(v, "AgentHosts", usual.agent_hosts)?,
+        terminal_apps: list(v, "TerminalApps", usual.terminal_apps)?,
+        chat_apps: list(v, "ChatApps", usual.chat_apps)?,
+        browser_apps: list(v, "BrowserApps", usual.browser_apps)?,
+    }
+}
+
+pub fn default_text() -> str {
+    let s = Settings {}
+    let o = std.json.object()
+    o.push("Paused", .Bool(s.paused))
+    o.push("RetentionDays", std.json.Value.from_i64(s.retention_days))
+    o.push("ImportBrowserHistory", .Bool(s.import_browser_history))
+    o.push("ImportAgentPrompts", .Bool(s.import_agent_prompts))
+    o.push("CapturePageText", .Bool(s.capture_page_text))
+    o.push("Replies", .Bool(s.replies))
+    o.push("ReplyModel", .Str(s.reply_model.clone()))
+    o.push("SuggestionSize", std.json.Value.from_f64(s.suggestion_size))
+    o.push("ClaudeConfigDir", .Null)
+    o.push("ExcludedHosts", strings(s.excluded_hosts))
+    o.push("ExcludedApps", strings(s.excluded_apps))
+    o.push("AgentApps", strings(s.agent_apps))
+    o.push("AgentHosts", strings(s.agent_hosts))
+    o.push("TerminalApps", strings(s.terminal_apps))
+    o.push("ChatApps", strings(s.chat_apps))
+    o.push("BrowserApps", strings(s.browser_apps))
+    std.json.encode_pretty(o.finish())
+}
+
+/// `text` with another `Paused`. Text that is not a JSON object comes back unchanged. Comments are not kept.
+pub fn with_paused(text: str, paused: bool) -> str {
+    let .Ok(v) = (try object(text)) else { return text.clone() }
+    let .Object { keys, values } = v else { return text.clone() }
+    let o = std.json.object()
+    let found = false
+    for i in 0..keys.len() {
+        let own = std.text.eq_ignore_ascii_case(keys[i], "Paused")
+        found = found || own
+        o.push(keys[i], if own { std.json.Value.Bool(paused) } else { values[i].clone() })
+    }
+    if !found { o.push("Paused", .Bool(paused)) }
+    std.json.encode_pretty(o.finish())
+}
+
+/// Whether `app` is in `list`, alone or followed by a space, as in "Claude Nightly".
+pub fn named(list: Vec<str>, app: str) -> bool {
     let small = std.text.lower(app)
     for name in list {
         let wanted = std.text.lower(name)
@@ -22,5 +94,96 @@ pub fn named(list: [str], app: str) -> bool {
     false
 }
 
-pub fn load(home: str) -> Settings needs { std.sys.Fs } { Settings {} }
-pub fn save_paused(home: str, paused: bool) needs { std.sys.Fs } { }
+priv fn object(text: str) -> std.json.Value fails { Error } {
+    let v = try { std.json.Value.parse(plain(text))? } catch { e => fail Error { why: e.format() } }
+    if !v.is_object() { fail Error { why: "The settings are not a JSON object." } }
+    v
+}
+
+/// `text` without comments and without commas before a closing bracket.
+priv fn plain(text: str) -> str {
+    let bytes: [u8] = text
+    let out: Vec<u8> = Vec.with_capacity(text.len())
+    let i: u64 = 0
+    let comma: Option<u64> = .None
+    while i < text.len() {
+        let c = text.byte(i)
+        if std.text.matches_at(text, i, "//") {
+            while i < text.len() && text.byte(i) != '\n' { i += 1 }
+            continue
+        }
+        if std.text.matches_at(text, i, "/*") {
+            i = (std.text.find_from(text, "*/", i + 2) ?? text.len()) + 2
+            continue
+        }
+        if (c == '}' || c == ']') && comma is .Some(at) { out[at] = ' ' }
+        if !std.text.is_ascii_space(c) { comma = if c == ',' { .Some(out.len()) } else { .None } }
+        let end = if c == '"' { string_end(text, i) } else { i + 1 }
+        for b in bytes[i..end] { out.push(b) }
+        i = end
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn string_end(text: str, from: u64) -> u64 {
+    let i = from + 1
+    while i < text.len() && text.byte(i) != '"' { i += if text.byte(i) == '\\' { 2u64 } else { 1u64 } }
+    std.num.min(i + 1, text.len())
+}
+
+priv fn field(v: std.json.Value, name: str) -> std.json.Value {
+    let .Object { keys, values } = v else { return .Null }
+    for back in 1..=keys.len() {
+        let i = keys.len() - back
+        if std.text.eq_ignore_ascii_case(keys[i], name) { return values[i].clone() }
+    }
+    .Null
+}
+
+priv fn wrong(name: str) -> Error { Error { why: "$name has the wrong kind of value." } }
+
+priv fn flag(v: std.json.Value, name: str, usual: bool) -> bool fails { Error } {
+    let own = field(v, name)
+    if own.is_null() { return usual }
+    let .Some(b) = own.as_bool() else { fail wrong(name) }
+    b
+}
+
+priv fn whole(v: std.json.Value, name: str, usual: i64) -> i64 fails { Error } {
+    let own = field(v, name)
+    if own.is_null() { return usual }
+    let .Some(n) = own.as_i64() else { fail wrong(name) }
+    n
+}
+
+priv fn number(v: std.json.Value, name: str, usual: f64) -> f64 fails { Error } {
+    let own = field(v, name)
+    if own.is_null() { return usual }
+    let .Some(n) = own.as_f64() else { fail wrong(name) }
+    n
+}
+
+priv fn words(v: std.json.Value, name: str, usual: str) -> str fails { Error } {
+    let own = field(v, name)
+    if own.is_null() { return usual.clone() }
+    let .Some(s) = own.as_str() else { fail wrong(name) }
+    s
+}
+
+priv fn list(v: std.json.Value, name: str, usual: Vec<str>) -> Vec<str> fails { Error } {
+    let own = field(v, name)
+    if own.is_null() { return usual.clone() }
+    let .List { items } = own else { fail wrong(name) }
+    let out: Vec<str> = []
+    for i in 0..items.len() {
+        let .Some(s) = items[i].as_str() else { fail wrong(name) }
+        out.push(s)
+    }
+    out
+}
+
+priv fn strings(list: Vec<str>) -> std.json.Value {
+    let items = std.buf.new<std.json.Value>()
+    for s in list { items.push(.Str(s.clone())) }
+    .List(items)
+}

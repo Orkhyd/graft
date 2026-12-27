@@ -55,7 +55,7 @@ pub fn run() -> Option<str> needs { cue.win.User, cue.win.Gdi, cue.win.Kernel, c
     let one = cue.win.Kernel.mutex(0, 1, cue.win.wide(ONE))
     if cue.win.Kernel.last_error() == ALREADY { return .None }
     let home = cue.worker.home()
-    let settings = cue.settings.load(home)
+    let settings = try { cue.commands.settings(home)? } catch { cue.settings.Error { why } => return .Some(why) }
     cue.win.User.dpi_aware(-4)
     let module = cue.win.Kernel.module(0)
     let window = make_window(module)
@@ -152,6 +152,7 @@ priv fn App.accepted(mut a: App) needs { cue.win.Kernel, cue.com.Ole, std.Unsafe
 priv fn App.receive(mut a: App, n: cue.note.Note) needs { cue.win.User, cue.win.Kernel, cue.view.Displays, cue.com.Ole, std.Unsafe } {
     let s = cue.win.take<cue.keyboard.Shared>(a.at)
     if n.ticket != 0 && n.ticket != s.ticket { return }
+    if n.typed is .Some(then) && then != s.typed { return }
     match n.kind {
         .Busy => {
             s.gate.busy = true
@@ -163,13 +164,13 @@ priv fn App.receive(mut a: App, n: cue.note.Note) needs { cue.win.User, cue.win.
             s.gate.offer = true
             s.gate.completion = true
             s.gate.choices = 1
-            a.show(n.caret, n.text, "", "", "↵ send", true, n.near)
+            a.show(n, "↵ send", true)
         }
         .Offer { choices } => {
             s.gate.offer = true
             s.gate.completion = false
             s.gate.choices = choices
-            a.show(n.caret, n.text, n.detail, n.count, "", false, n.near)
+            a.show(n, "", false)
         }
         .Say { lasts } => {
             s.gate.busy = false
@@ -185,17 +186,24 @@ priv fn App.receive(mut a: App, n: cue.note.Note) needs { cue.win.User, cue.win.
     cue.win.put(a.at, s)
 }
 
-priv fn App.show(mut a: App, caret: Option<cue.ghost.Caret>, text: str, detail: str, count: str, hint: str, wraps: bool, near: cue.win.Rect) needs { cue.win.Kernel, cue.view.Displays, cue.com.Ole, std.Unsafe } {
+priv fn App.show(mut a: App, n: cue.note.Note, hint: str, completes: bool) needs { cue.win.Kernel, cue.view.Displays, cue.com.Ole, std.Unsafe } {
     a.shown = .None
-    if caret is .Some(at) {
-        let words = if wraps { text.clone() } else { " → $text" }
-        let aside = if count.is_empty() { detail.clone() } else { "$detail  $count" }
+    if n.caret is .Some(at) {
+        let words = if completes { n.text.clone() } else { " → ${n.text}" }
+        let aside = if n.count.is_empty() { n.detail.clone() } else { "${n.detail}  ${n.count}" }
         if a.view.inside(at, cue.ghost.Words.Offer { text: words.clone(), aside, hint: hint.clone() }, now()) {
-            a.shown = .Some((at.clone(), words))
+            a.shown = .Some((at.clone(), if n.whole.is_empty() { words } else { n.whole.clone() }))
             return
         }
     }
-    let _ = a.view.beside(cue.label.Words { text: text.clone(), detail: "$detail$hint", count: count.clone(), keys: true, wraps }, near, .None, now())
+    let _ = a.view.beside(cue.label.Words { text: n.text.clone(), detail: "${n.detail}$hint", count: n.count.clone(), keys: true, wraps: completes }, n.near, .None, now())
+}
+
+priv fn save_paused(home: str, paused: bool) needs { std.sys.Fs } {
+    let file = "$home\\${cue.commands.SETTINGS_FILE}"
+    if (try std.sys.Fs.read_text(file)).ok() is .Some(text) {
+        let _ = (try std.sys.Fs.write_atomic(file, std.bytes.of_str(cue.settings.with_paused(text, paused)).view_of())).ok()
+    }
 }
 
 priv fn App.menu(mut a: App) needs { cue.win.User, cue.win.Kernel, cue.com.Ole, cue.tray.Shell, std.sys.Fs, std.Unsafe } {
@@ -208,7 +216,7 @@ priv fn App.menu(mut a: App) needs { cue.win.User, cue.win.Kernel, cue.com.Ole, 
             s.paused = !paused
             s.gate = cue.keys.Gate.new()
             cue.win.put(a.at, s)
-            cue.settings.save_paused(a.home, s.paused)
+            save_paused(a.home, s.paused)
             cue.win.User.post_thread(s.worker, cue.worker.PAUSE, if s.paused { 1 } else { 0 }, 0)
             cue.tray.change(a.window, if s.paused { s.grey } else { s.picture }, s.paused)
         }

@@ -1,0 +1,56 @@
+namespace cue.vault
+
+pub shareable extern service Protection {
+    fn protect(plain: u64, name: u64, extra: u64, zero: u64, prompt: u64, flags: u32, out: u64) -> i32 = "CryptProtectData";
+    fn unprotect(sealed: u64, name: u64, extra: u64, zero: u64, prompt: u64, flags: u32, out: u64) -> i32 = "CryptUnprotectData";
+    fn free(at: u64) -> u64 = "LocalFree";
+}
+
+pub struct Error { pub why: str }
+
+/// The key of the memory in `home`, which only this Windows user can read. A first start makes one.
+pub fn key(home: str) -> [u8; 32] needs { Protection, cue.com.Ole, std.sys.Fs, std.sys.Random, std.Unsafe } fails { Error } {
+    let memory = "$home\\${cue.commands.MEMORY_FILE}"
+    let file = "$memory.key"
+    if (try std.sys.Fs.exists(file)).ok() ?? true {
+        let .Some(sealed) = (try std.sys.Fs.read(file)).ok() else { fail Error { why: "$file cannot be read." } }
+        let plain = turned(sealed, false)
+        if plain.len() != 32 { fail Error { why: "$file belongs to another Windows user, or is damaged." } }
+        let own: [u8; 32] = [0; 32]
+        for i in 0..32u64 { own[i] = plain[i] }
+        return own
+    }
+    if (try std.sys.Fs.exists(memory)).ok() ?? true { fail Error { why: "The key $file is missing, so $memory cannot be opened." } }
+    let fresh: [u8; 32] = [0; 32]
+    let .Some(plain) = (try std.sys.Random.bytes(32)).ok() else { fail Error { why: "Windows gave no random key." } }
+    for i in 0..32u64 { fresh[i] = plain[i] }
+    let sealed = turned(plain, true)
+    let written = !sealed.is_empty() && (try write(home, file, sealed)).ok().is_some()
+    if !written { fail Error { why: "$file cannot be written." } }
+    fresh
+}
+
+priv fn write(home: str, file: str, sealed: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(home)?
+    std.sys.Fs.write_atomic(file, sealed.view_of())?
+}
+
+/// `from` sealed or opened by Windows. Empty when Windows refuses.
+priv fn turned(from: Vec<u8>, seal: bool) -> Vec<u8> needs { Protection, cue.com.Ole, std.Unsafe } {
+    let done: Vec<u8> = []
+    let at = cue.com.Ole.alloc(from.len() + 32)
+    if at == 0 { return done }
+    defer cue.com.Ole.free(at)
+    for i in 0..from.len() { cue.win.put<u8>(at + 32 + i, from[i]) }
+    cue.win.put<u64>(at, from.len())
+    cue.win.put<u64>(at + 8, at + 32)
+    cue.win.put<u64>(at + 16, 0)
+    cue.win.put<u64>(at + 24, 0)
+    let answer = if seal { Protection.protect(at, 0, 0, 0, 0, 1, at + 16) } else { Protection.unprotect(at, 0, 0, 0, 0, 1, at + 16) }
+    if answer == 0 { return done }
+    let out = cue.win.take<u64>(at + 24)
+    for i in 0..cue.win.take<u32>(at + 16).to_u64() { done.push(cue.win.take<u8>(out + i)) }
+    if !seal { for i in 0..from.len() { cue.win.put<u8>(at + 32 + i, 0) } }
+    Protection.free(out)
+    done
+}

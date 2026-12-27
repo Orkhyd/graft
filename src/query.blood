@@ -1,0 +1,308 @@
+namespace cue.query
+
+@derive(Copy, Eq, Show)
+pub enum Source { Any, Tweet, Video, Mail, Code, Message, Prompt, Repo, Site }
+
+/// A moment and the user's clock: Unix time in ms, and the local time zone in minutes east of UTC.
+@derive(Copy)
+pub struct Now { pub ms: i64, pub offset_minutes: i64 }
+
+/// What to look for. `from` and `to` are Unix times in ms, and `timed` says that the text named a time.
+pub struct Query { pub terms: Vec<str>, pub source: Source, pub from: i64, pub to: i64, pub timed: bool }
+
+@derive(Copy)
+priv struct Range { from: i64, to: i64 }
+
+const MINUTE: i64 = 60_000
+pub const HOUR: i64 = 3_600_000
+pub const DAY: i64 = 86_400_000
+const LONGEST_DRAFT: u64 = 4000
+const MOST_TERMS: u64 = 12
+
+const NOUNS: [(str, Source); 45] = [
+    ("tweet", .Tweet), ("tweets", .Tweet), ("video", .Video), ("clip", .Video), ("short", .Video), ("mail", .Mail), ("email", .Mail),
+    ("courriel", .Mail), ("pr", .Code), ("issue", .Code), ("repo", .Repo), ("depot", .Repo), ("repository", .Repo), ("commit", .Code),
+    ("ticket", .Any), ("message", .Message), ("conversation", .Message), ("discussion", .Message), ("prompt", .Prompt), ("post", .Any),
+    ("article", .Any), ("page", .Any), ("site", .Site), ("website", .Site), ("blog", .Any), ("doc", .Any), ("docs", .Any),
+    ("documentation", .Any), ("guide", .Any), ("tutorial", .Any), ("tuto", .Any), ("thread", .Any), ("link", .Any), ("lien", .Any),
+    ("tab", .Any), ("onglet", .Any), ("library", .Site), ("librairie", .Site), ("outil", .Site), ("tool", .Site), ("projet", .Site),
+    ("project", .Site), ("thing", .Any), ("truc", .Any), ("one", .Any),
+]
+
+const FILLER: str = "a an the that this those these it its i you we he she they my your our me us them and or but so if as at in on of to from for with into by about like is are was were be been
+do did does done have has had can could would should will just also then than there here some any one thing stuff something make use using add put get go give show find look looking
+looked saw seen see read reading watched watch opened open visited found came across remember last earlier ago recently recent previous day days hour hours week weeks month months morning
+night evening afternoon when where what which who how please same similar few minutes minute yesterday today sent wrote said talking talked was
+le la les l un une des du de d ce cet cette ces c est et ou mais donc que qu qui quoi dont j je tu il elle on nous vous ils elles me m te se s mon ma mes ton ta tes son sa ses notre nos
+votre vos au aux en dans sur sous par pour avec sans comme ai as avons avez ont avais avait suis sont etait etais ete vu lu regarde ouvert trouve visite consulte parle parlait parlant
+propos fais fait faire utilise mets ajoute regarder voir y a hier avant matin soir aujourd hui semaine derniere dernier passee passe jour jours heure heures mois tout truc
+monday tuesday wednesday thursday friday saturday sunday lundi mardi mercredi jeudi vendredi samedi dimanche"
+
+const SEEN: str = r"\b(?:i|we)(?:'ve| have| had)?(?: just| also)? (?:saw|seen|read|watched|opened|visited|found|was reading|was looking at|was watching|looked at|came across|sent|wrote|got)\b|\bi was on\b|\b(?:j'ai|j'avais|on a|on avait|nous avons)(?: deja| bien| aussi)? (?:vue?s?|lue?s?|regardee?s?|ouverte?s?|trouvee?s?|visitee?s?|consultee?s?|envoyee?s?|ecrite?s?|recue?s?)\b|\bje (?:lisais|regardais|consultais)\b"
+const PHRASE_START: str = r"\b(?:(?:(that)|this|the|a|an|my|ce|cet|cette|le|la|un|une|mon|ma) |l')(?:(?:[\w'-]|[^\x00-\x7f])+ ){0,3}?"
+const CUT: str = r"[.!?](?=\s)|\n|, |; | but | mais | and then | et ensuite | puis "
+const AGO: str = r"\b(?:(\d{1,3}|an?|un|une|two|deux|three|trois|a few|quelques) (minute|hour|heure|day|jour|week|semaine|month|mois)s? ago|il y a (\d{1,3}|une?|deux|trois|quelques) (minute|heure|jour|semaine|mois)s?)\b"
+
+const BEFORE_YESTERDAY: [str; 2] = ["avant-hier", "day before yesterday"]
+const YESTERDAY: [str; 3] = ["yesterday", "hier", "last night"]
+const TODAY: [str; 9] = ["today", "this morning", "this afternoon", "earlier", "just now", "aujourd'hui", "ce matin", "cet apres-midi", "tout a l'heure"]
+const LAST_WEEK: [str; 3] = ["last week", "semaine derniere", "semaine passee"]
+const THIS_WEEK: [str; 2] = ["this week", "cette semaine"]
+const LAST_MONTH: [str; 3] = ["last month", "mois dernier", "mois passe"]
+const WEEKDAYS: [[str; 2]; 7] = [
+    ["sunday", "dimanche"], ["monday", "lundi"], ["tuesday", "mardi"], ["wednesday", "mercredi"], ["thursday", "jeudi"], ["friday", "vendredi"], ["saturday", "samedi"],
+]
+
+/// The letters from U+00C0 and from U+1E00 without their accent. A dot is a letter that has none.
+const LATIN: [u8; 400] = b"aaaaaa.ceeeeiiii.nooooo..uuuuy..aaaaaa.ceeeeiiii.nooooo..uuuuy.yaaaaaaccccccccdd..eeeeeeeeeegggggggghh..iiiiiiiii...jjkk.llllll....nnnnnn...oooooo..rrrrrrsssssssstttt..uuuuuuuuuuuuwwyyyzzzzzz.................................oo.............uu............................aaiioouuuuuuuuuu.aaaa....ggkkoooo..j...gg..nnaa....aaaaeeeeiiiioooorrrruuuusstt..hh......aaeeooooooooyy............................"
+const LATIN_MORE: [u8; 256] = b"aabbbbbbccddddddddddeeeeeeeeeeffgghhhhhhhhhhiiiikkkkkkllllllllmmmmmmnnnnnnnnoooooooopppprrrrrrrrssssssssssttttttttuuuuuuuuuuvvvvwwwwwwwwwwxxxxyyzzzzzzhtwy......aaaaaaaaaaaaaaaaaaaaaaaaeeeeeeeeeeeeeeeeiiiioooooooooooooooooooooooouuuuuuuuuuuuuuyyyyyyyy......"
+
+pub struct Parser {
+    priv seen: regex.PcreMatcher
+    priv phrase: regex.PcreMatcher
+    priv cut: regex.PcreMatcher
+    priv ago: regex.PcreMatcher
+    priv filler: Set<str>
+}
+
+/// Compiles the patterns. Make one and keep it.
+pub fn Parser.new() -> Parser fails { regex.Refused } {
+    let nouns: Vec<str> = []
+    for (name, _) in NOUNS { nouns.push(name.clone()) }
+    let filler = Set.new<str>()
+    for word in FILLER.replace("\n", " ").split(" ") { let _ = filler.insert(word.clone()) }
+    Parser {
+        seen: regex.compile_pcre(SEEN)?,
+        phrase: regex.compile_pcre("$PHRASE_START(${std.text.join(nouns, "|")})\\b")?,
+        cut: regex.compile_pcre(CUT)?,
+        ago: regex.compile_pcre(AGO)?,
+        filler,
+    }
+}
+
+/// Lower case, without accents and with straight apostrophes.
+pub fn fold(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for c in s.chars() {
+        if c < 0x80 {
+            out.push_byte(std.text.ascii_lower(c.to_u8()))
+            continue
+        }
+        if c >= 0x300 && c < 0x370 { continue }
+        if c == 0x2019 || c == 0x2018 {
+            out.push_byte('\'')
+            continue
+        }
+        let plain: u8 = if c >= 0xC0 && c < 0x250 { LATIN[(c - 0xC0).to_u64()] } else if c >= 0x1E00 && c < 0x1F00 { LATIN_MORE[(c - 0x1E00).to_u64()] } else { '.' }
+        if plain == '.' { out.push_str(std.text.from_scalar(std.text.lower_char(c))) } else { out.push_byte(plain) }
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// What the end of `draft` points back to, or `.None` when it points to nothing seen before.
+pub fn Parser.reference(p: Parser, draft: str, now: Now) -> Option<Query> {
+    let text = fold(ending(draft, LONGEST_DRAFT))
+    let starts: Vec<u64> = [0]
+    let ends: Vec<u64> = []
+    for cut in spans(p.cut, text) {
+        ends.push(cut.lo)
+        starts.push(cut.hi)
+    }
+    ends.push(text.len())
+    for back in 1..=starts.len() {
+        let i = starts.len() - back
+        let part = text[starts[i]..ends[i]]
+        let seen = p.seen.find(part)
+        let time = p.range(part, now)
+        let phrase = p.last_phrase(part)
+        if phrase is .None && seen is .None { continue }
+        let that = phrase is .Some(f) && f.that
+        if seen is .None && time is .None && !that { continue }
+        let rest = text[starts[i]..text.len()]
+        if rest.contains("http") || rest.contains("→") { return .None }
+        let at = part.len()
+        let source: Source = .Any
+        if phrase is .Some(f) {
+            at = f.at
+            source = f.source
+        }
+        if seen is .Some(s) { at = std.num.min(at, s.lo) }
+        let terms = p.terms(part[at..part.len()])
+        let vague = source is .Any | .Site || (time is .None && seen is .None)
+        if terms.is_empty() && vague { return .None }
+        return .Some(query(move terms, source, time, now))
+    }
+    .None
+}
+
+/// What a search box or an agent asks for: every word counts.
+pub fn Parser.free(p: Parser, text: str, now: Now) -> Query {
+    let folded = fold(text)
+    let source: Source = .Any
+    for word in words(folded) {
+        source = noun(word) ?? .Any
+        if source != .Any { break }
+    }
+    query(p.terms(folded), source, p.range(folded, now), now)
+}
+
+priv fn query(move terms: Vec<str>, source: Source, time: Option<Range>, now: Now) -> Query {
+    let r = time ?? Range { from: 0, to: now.ms + HOUR }
+    Query { terms, source, from: r.from, to: r.to, timed: time is .Some(_) }
+}
+
+@derive(Copy)
+priv struct Found { at: u64, that: bool, source: Source }
+
+priv fn Parser.last_phrase(p: Parser, part: str) -> Option<Found> {
+    let last: Option<Found> = .None
+    let from: u64 = 0
+    while p.phrase.captures_at(part, from) is .Some(found) {
+        let .Some(all) = found[0] else { break }
+        let .Some(name) = found[2] else { break }
+        last = .Some(Found { at: all.lo, that: found[1] is .Some(_), source: noun(part[name.lo..name.hi]) ?? .Any })
+        from = all.hi
+    }
+    last
+}
+
+priv fn noun(word: str) -> Option<Source> {
+    for (name, source) in NOUNS { if name == word { return .Some(source) } }
+    .None
+}
+
+priv fn Parser.terms(p: Parser, folded: str) -> Vec<str> {
+    let text = folded.clone()
+    if p.ago.is_match(folded) {
+        text = ""
+        let done: u64 = 0
+        for s in spans(p.ago, folded) {
+            text.push("${folded[done..s.lo]} ")
+            done = s.hi
+        }
+        text.push(folded[done..folded.len()])
+    }
+    let out: Vec<str> = []
+    for word in words(text) {
+        if letters(word) < 2 || p.filler.contains(word) || noun(word) is .Some(_) { continue }
+        let short = stem(word)
+        if !out.contains(short) { out.push(short) }
+        if out.len() == MOST_TERMS { break }
+    }
+    out
+}
+
+pub fn stem(word: str) -> str {
+    if letters(word) < 4 || word.byte(word.len() - 2) == 's' || !(word.ends_with("s") || word.ends_with("x")) { return word.clone() }
+    word[0..word.len() - 1].clone()
+}
+
+priv fn letters(word: str) -> u64 {
+    let n: u64 = 0
+    for _ in word.chars() { n += 1 }
+    n
+}
+
+priv fn words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word = ""
+    for c in text.chars() {
+        if c == '_' || std.text.is_alphanumeric(c) {
+            std.text.push_char(mut word, c)
+        } else if !word.is_empty() {
+            out.push(std.mem.replace(mut word, ""))
+        }
+    }
+    if !word.is_empty() { out.push(word) }
+    out
+}
+
+priv fn spans(m: regex.PcreMatcher, text: str) -> Vec<regex.Span> {
+    let out: Vec<regex.Span> = []
+    let from: u64 = 0
+    while m.find_at(text, from) is .Some(s) {
+        out.push(s)
+        from = s.hi
+    }
+    out
+}
+
+/// The last `count` characters of `s`.
+priv fn ending(s: str, count: u64) -> str {
+    let all = letters(s)
+    if all <= count { return s.clone() }
+    let skip = all - count
+    let out = ""
+    for c in s.chars() {
+        if skip > 0 { skip -= 1 } else { std.text.push_char(mut out, c) }
+    }
+    out
+}
+
+priv fn Now.days(now: Now) -> i64 { std.i64.div_floor(now.ms + now.offset_minutes * MINUTE, DAY) }
+
+/// Local midnight, `back` days ago.
+priv fn Now.midnight(now: Now, back: i64) -> i64 { (now.days() - back) * DAY - now.offset_minutes * MINUTE }
+
+priv fn Parser.range(p: Parser, s: str, now: Now) -> Option<Range> {
+    if p.ago.captures_at(s, 0) is .Some(found) {
+        let .Some(count) = either(found, 1, 3) else { return .None }
+        let .Some(unit) = either(found, 2, 4) else { return .None }
+        return .Some(ago(amount(s[count.lo..count.hi]), s[unit.lo..unit.hi], now))
+    }
+    let soon = now.ms + HOUR
+    let weekday = std.i64.rem_floor(now.days() + 4, 7)
+    let since_monday = std.i64.rem_floor(weekday + 6, 7)
+    if has(s, BEFORE_YESTERDAY) { return .Some(Range { from: now.midnight(2), to: now.midnight(1) + 4 * HOUR }) }
+    if has(s, YESTERDAY) { return .Some(Range { from: now.midnight(1), to: now.midnight(0) + 4 * HOUR }) }
+    if has(s, TODAY) { return .Some(Range { from: now.midnight(0), to: soon }) }
+    if has(s, LAST_WEEK) { return .Some(Range { from: now.midnight(14), to: now.midnight(since_monday) }) }
+    if has(s, THIS_WEEK) { return .Some(Range { from: now.midnight(since_monday), to: soon }) }
+    if has(s, LAST_MONTH) {
+        let today = std.time.civil_from_days(now.days()).day.to_i64()
+        return .Some(Range { from: now.midnight(62), to: now.midnight(today - 1) })
+    }
+    for i in 0..WEEKDAYS.len() {
+        if !has(s, WEEKDAYS[i]) { continue }
+        let back = std.i64.rem_floor(weekday - i.to_i64(), 7)
+        if back == 0 { back = 7 }
+        return .Some(Range { from: now.midnight(back), to: now.midnight(back - 1) + 4 * HOUR })
+    }
+    .None
+}
+
+priv fn either(found: Vec<Option<regex.Span>>, first: u64, second: u64) -> Option<regex.Span> {
+    if found[first] is .Some(s) { return .Some(s) }
+    found[second]
+}
+
+priv fn amount(word: str) -> i64 {
+    if word == "two" || word == "deux" { return 2 }
+    if word == "three" || word == "trois" { return 3 }
+    if word == "a few" || word == "quelques" { return 4 }
+    std.num.parse_i64(word) ?? 1
+}
+
+priv fn ago(count: i64, unit: str, now: Now) -> Range {
+    if unit == "minute" { return Range { from: now.ms - (count * 2 + 5) * MINUTE, to: now.ms + HOUR } }
+    if unit == "hour" || unit == "heure" { return Range { from: now.ms - (count * 90 + 60) * MINUTE, to: now.ms - count * 30 * MINUTE } }
+    if unit == "day" || unit == "jour" { return Range { from: now.midnight(count + 1), to: now.midnight(std.num.max(count - 2, 0)) } }
+    let days: i64 = if unit == "week" || unit == "semaine" { 7 } else { 30 }
+    let slack: i64 = if days == 7 { 5 } else { 15 }
+    Range { from: now.midnight(count * days + slack), to: now.midnight(std.num.max(count * days - slack, 0)) }
+}
+
+/// Whether one of `phrases` stands in `s` as whole words.
+priv fn has(s: str, phrases: [str]) -> bool {
+    for phrase in phrases {
+        let from: u64 = 0
+        while std.text.find_sub_in(s, from, s.len(), phrase) is .Some(at) {
+            let end = at + phrase.len()
+            if (at == 0 || !in_word(s.byte(at - 1))) && (end == s.len() || !in_word(s.byte(end))) { return true }
+            from = end
+        }
+    }
+    false
+}
+
+priv fn in_word(b: u8) -> bool { b >= 0x80 || b == '_' || std.text.is_ascii_alnum(b) }

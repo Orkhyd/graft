@@ -1,0 +1,326 @@
+namespace cue.store
+
+const LONGEST_TITLE: u64 = 300
+const LONGEST_TEXT: u64 = 8000
+const HEADER: [u8; 8] = b"CUEMEM\x00\x01"
+const NONCE_END: u64 = 20
+
+const TABLES: str = "CREATE TABLE IF NOT EXISTS items(id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, app TEXT NOT NULL,
+    title TEXT NOT NULL, url TEXT NOT NULL, text TEXT NOT NULL, last_seen INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS seen(item INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(item, at)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS seen_at ON seen(at);
+CREATE TABLE IF NOT EXISTS marks(name TEXT PRIMARY KEY, value INTEGER NOT NULL);
+CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(title, url, text, tokenize=\"unicode61 remove_diacritics 2\");"
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Web, App, Prompt }
+
+pub struct Item { pub kind: Kind, pub app: str, pub title: str, pub url: str = "", pub text: str = "", pub at: i64 }
+pub struct Stored { pub id: i64, pub kind: Kind, pub app: str, pub title: str, pub url: str, pub text: str, pub last_seen: i64 }
+
+/// Bit `k` of `words` says that the item holds word `k` of the search.
+pub struct Match { pub item: Stored, pub words: u64 }
+pub struct Matches { pub rows: Vec<Match>, pub frequencies: Vec<u64> }
+
+pub enum Error {
+    File { path: str, kind: std.sys.IoKind }
+    /// The key is wrong or the file is damaged.
+    Unreadable { path: str }
+    Database { why: str }
+}
+
+pub fn Error.text(e: Error) -> str {
+    match e {
+        .File { path, kind } => "$path: $kind",
+        .Unreadable(path) => "$path cannot be opened: the key is wrong or the file is damaged.",
+        .Database(why) => "The memory failed: $why",
+    }
+}
+
+pub struct Store {
+    priv db: cue.sqlite.Connection
+    pub rules: cue.privacy.Rules
+    priv path: str
+    priv key: [u8; 32]
+    priv nonce: Vec<u8>
+    priv saved: i64
+}
+
+pub fn Kind.text(k: Kind) -> str {
+    match k {
+        .Web => "web",
+        .App => "app",
+        .Prompt => "prompt",
+    }
+}
+
+priv fn kind_from(text: str) -> Kind {
+    if text == "web" { return .Web }
+    if text == "prompt" { .Prompt } else { .App }
+}
+
+/// Reads the whole store into memory. A missing file is a new store.
+pub fn Store.open(path: str, key: [u8; 32], move rules: cue.privacy.Rules) -> Store needs { std.sys.Fs } fails { Error } {
+    let (nonce, image) = read(path, key)?
+    Store { db: opened(image)?, rules, path: path.clone(), key, nonce, saved: 0 }
+}
+
+/// Takes over what another process saved. What this one did not save is lost.
+pub fn Store.reload(mut s: Store) needs { std.sys.Fs } fails { Error } {
+    let (nonce, image) = read(s.path, s.key)?
+    cue.sqlite.Connection.close(std.mem.replace(mut s.db, opened(image)?))
+    s.nonce = nonce
+    s.saved = 0
+}
+
+pub fn Store.close(move s: Store) { cue.sqlite.Connection.close(move s.db) }
+
+pub fn Store.is_changed(s: Store) -> bool { s.db.writes() != s.saved }
+
+/// Whether another process saved the file since this store last read or wrote it.
+pub fn Store.is_outdated(s: Store) -> bool needs { std.sys.Fs } { (stamp(s.path) ?? s.nonce.clone()) != s.nonce }
+
+/// Writes the store, encrypted, when it changed. It replaces what another process saved: see `is_outdated`.
+pub fn Store.save(mut s: Store) needs { std.sys.Fs, std.sys.Random } fails { Error } {
+    if !s.is_changed() { return }
+    let writes = s.db.writes()
+    let image = try { s.db.image()? } catch { e => fail Error.Database(e.why) }
+    let nonce = try { std.sys.Random.bytes(12)? } catch { _ => fail Error.Database("Windows gave no random bytes.") }
+    let out = std.bytes.Bytes.with_capacity(image.len() + 36)
+    out.push_bytes(HEADER)
+    out.push_bytes(nonce)
+    try { std.crypto.chacha20_poly1305_seal(s.key, twelve(nonce), HEADER, image, mut out)? } catch { _ => fail Error.Database("The memory is too large to encrypt.") }
+    try {
+        let folder = std.path.parent(s.path) ?? ""
+        if !folder.is_empty() { std.sys.Fs.make_dir_all(folder)? }
+        std.sys.Fs.write_durable(s.path, out.view_of(), .Ordered)?
+    } catch { std.sys.IoError { path, kind } => fail Error.File { path, kind } }
+    s.nonce = nonce
+    s.saved = writes
+}
+
+priv fn opened(image: Vec<u8>) -> cue.sqlite.Connection fails { Error } {
+    try {
+        let db = cue.sqlite.Connection.open(image)?
+        if image.is_empty() { db.script(TABLES)? }
+        db
+    } catch { e => fail Error.Database(e.why) }
+}
+
+priv fn read(path: str, key: [u8; 32]) -> (Vec<u8>, Vec<u8>) needs { std.sys.Fs } fails { Error } {
+    let file = try { std.sys.Fs.read(path)? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => return ([], []),
+        std.sys.IoError { path, kind } => fail Error.File { path, kind },
+    }
+    if file.len() < NONCE_END + 16 || !file.view_of()[0..HEADER.len()].eq(HEADER) { fail Error.Unreadable(path.clone()) }
+    let nonce = file.slice(HEADER.len(), NONCE_END)
+    let sealed = file.view_of()[NONCE_END..file.len()]
+    let image = Vec.filled<u8>(sealed.len() - 16, 0)
+    try { std.crypto.chacha20_poly1305_open_into(key, twelve(nonce), HEADER, sealed, mut image)? } catch { _ => fail Error.Unreadable(path.clone()) }
+    (nonce, image)
+}
+
+priv fn twelve(nonce: Vec<u8>) -> [u8; 12] {
+    let out = [0u8; 12]
+    for i in 0..12u64 { out[i] = nonce[i] }
+    out
+}
+
+/// The nonce of the file at `path`: each save has another.
+priv fn stamp(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let fd = (try std.sys.Fs.open(path, .Read)).ok()?
+    let start = std.bytes.Bytes.new()
+    let read = (try std.sys.Fs.read_at(fd, 0, NONCE_END, mut start)).ok()
+    std.sys.Fs.close_quiet(move fd)
+    if read? < NONCE_END { return .None }
+    .Some(std.bytes.Bytes.into_vec(move start).slice(HEADER.len(), NONCE_END))
+}
+
+/// Adds or refreshes `items` and returns how many the rules let in.
+pub fn Store.add_all(mut s: Store, items: [Item], settings: cue.settings.Settings, now_ms: i64) -> u64 fails { Error } {
+    if settings.paused { return 0 }
+    let oldest = cutoff(settings, now_ms)
+    let kept: u64 = 0
+    try {
+        s.db.run("BEGIN", [])?
+        for item in items { if s.add(item, settings, oldest)? { kept += 1 } }
+        s.db.run("COMMIT", [])?
+    } catch {
+        e => {
+            let _ = try s.db.run("ROLLBACK", [])
+            fail Error.Database(e.why)
+        }
+    }
+    kept
+}
+
+pub fn cutoff(settings: cue.settings.Settings, now_ms: i64) -> i64 { now_ms - settings.retention_days * cue.query.DAY }
+
+priv fn hour(at: i64) -> i64 { std.i64.div_floor(at, cue.query.HOUR) * cue.query.HOUR }
+
+priv fn Store.add(mut s: Store, e: Item, settings: cue.settings.Settings, oldest: i64) -> bool fails { cue.sqlite.Error } {
+    if e.at < oldest || cue.settings.named(settings.excluded_apps, e.app) || s.rules.is_private_window(e.title) { return false }
+    let url = ""
+    if e.kind is .Web {
+        let .Some(clean) = s.rules.clean_url(e.url, settings.excluded_hosts) else { return false }
+        url = clean
+    }
+    let title = clipped(s.rules.scrub(e.title).trim(), LONGEST_TITLE)
+    let text = clipped(s.rules.scrub(e.text).trim(), LONGEST_TEXT)
+    if title.is_empty() && text.is_empty() { return false }
+    let key = match e.kind {
+        .Web => "web $url",
+        .Prompt => "prompt $text",
+        .App => "app ${e.app} $title",
+    }
+    let found: Option<Stored> = .None
+    s.db.each("SELECT $COLUMNS FROM items i WHERE key=?1", [.Text(key)], { row => found = .Some(stored(row)) })?
+    let id: i64 = 0
+    if found is .Some(old) {
+        id = old.id
+        let newer = e.at >= old.last_seen
+        let new_title = if !title.is_empty() && (newer || old.title.is_empty()) { title } else { old.title.clone() }
+        let new_text = if !text.is_empty() && (newer || old.text.is_empty()) { text } else { old.text.clone() }
+        if new_title != old.title || new_text != old.text {
+            s.db.run("UPDATE items SET title=?2, text=?3 WHERE id=?1", [.Int(id), .Text(new_title), .Text(new_text)])?
+            s.db.run("DELETE FROM words WHERE rowid=?1", [.Int(id)])?
+            s.index(id, new_title, url, new_text)?
+        }
+        if e.at > old.last_seen { s.db.run("UPDATE items SET last_seen=?2 WHERE id=?1", [.Int(id), .Int(e.at)])? }
+    } else {
+        s.db.run("INSERT INTO items(key,kind,app,title,url,text,last_seen) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+            [.Text(key), .Text(e.kind.text()), .Text(e.app), .Text(title), .Text(url), .Text(text), .Int(e.at)])?
+        id = s.db.last_id()
+        s.index(id, title, url, text)?
+    }
+    s.db.run("INSERT OR IGNORE INTO seen(item,at) VALUES(?1,?2)", [.Int(id), .Int(hour(e.at))])?
+    true
+}
+
+priv fn Store.index(mut s: Store, id: i64, title: str, url: str, text: str) fails { cue.sqlite.Error } {
+    s.db.run("INSERT INTO words(rowid,title,url,text) VALUES(?1,?2,?3,?4)", [.Int(id), .Text(title), .Text(url), .Text(text)])?
+}
+
+priv fn clipped(s: str, longest: u64) -> str {
+    if s.len() <= longest { return s.clone() }
+    let at: u64 = 0
+    let count: u64 = 0
+    while at < s.len() && count < longest {
+        at += 1
+        while at < s.len() && !s.is_char_boundary(at) { at += 1 }
+        count += 1
+    }
+    s[0..at].clone()
+}
+
+const COLUMNS: str = "i.id,i.kind,i.app,i.title,i.url,i.text,i.last_seen"
+
+priv fn stored(row: cue.sqlite.Row) -> Stored {
+    Stored { id: row.int(0), kind: kind_from(row.text(1)), app: row.text(2), title: row.text(3), url: row.text(4), text: row.text(5), last_seen: row.int(6) }
+}
+
+priv fn prefix(word: str) -> str { "\"$word\"*" }
+
+/// The best items with at least one word that starts like one of `words`, seen between `from` and `to`.
+pub fn Store.matching(mut s: Store, words: [str], from: i64, to: i64, limit: u64) -> Matches fails { Error } {
+    let ranks: Vec<Rank> = []
+    let places = Map.new<i64, u64>()
+    let frequencies: Vec<u64> = []
+    let inside = Set.new<i64>()
+    let rows: Vec<Match> = []
+    try {
+        for k in 0..words.len() {
+            let count: u64 = 0
+            let wanted = prefix(words[k])
+            s.db.each("SELECT rowid, bm25(words,6,3,1) FROM words WHERE words MATCH ?1", [.Text(wanted)], { row =>
+                let id = row.int(0)
+                let place = places.get_cloned(id) ?? ranks.len()
+                if place == ranks.len() {
+                    ranks.push(Rank { id, score: 0.0, words: 0 })
+                    places.insert(id, place)
+                }
+                ranks[place].score += row.real(1)
+                ranks[place].words |= 1u64 << k
+                count += 1
+            })?
+            frequencies.push(count)
+        }
+        if from > 0 {
+            s.db.each("SELECT item FROM seen WHERE at>=?1 AND at<?2", [.Int(hour(from)), .Int(to)], { row => let _ = inside.insert(row.int(0)) })?
+        }
+        ranks.sort_by { a, b => if a.score < b.score { Ordering.Less } else if a.score > b.score { .Greater } else { a.id.cmp(b.id) } }
+        for r in ranks {
+            if rows.len() == limit { break }
+            if from > 0 && !inside.contains(r.id) { continue }
+            s.db.each("SELECT $COLUMNS FROM items i WHERE id=?1", [.Int(r.id)], { row => rows.push(Match { item: stored(row), words: r.words }) })?
+        }
+    } catch { e => fail Error.Database(e.why) }
+    Matches { rows, frequencies }
+}
+
+@derive(Copy)
+priv struct Rank { id: i64, score: f64, words: u64 }
+
+pub fn Store.recent(mut s: Store, from: i64, to: i64, limit: u64) -> Vec<Stored> fails { Error } {
+    let out: Vec<Stored> = []
+    let sql = "SELECT $COLUMNS FROM items i WHERE EXISTS(SELECT 1 FROM seen s WHERE s.item=i.id AND s.at>=?1 AND s.at<?2) ORDER BY i.last_seen DESC LIMIT ?3"
+    try { s.db.each(sql, [.Int(hour(from)), .Int(to), .Int(limit.to_i64())], { row => out.push(stored(row)) })? } catch { e => fail Error.Database(e.why) }
+    out
+}
+
+pub fn Store.get(mut s: Store, id: i64) -> Option<Stored> fails { Error } {
+    let out: Option<Stored> = .None
+    try { s.db.each("SELECT $COLUMNS FROM items i WHERE id=?1", [.Int(id)], { row => out = .Some(stored(row)) })? } catch { e => fail Error.Database(e.why) }
+    out
+}
+
+pub fn Store.frequency(mut s: Store, word: str) -> u64 fails { Error } {
+    let wanted = prefix(word)
+    s.number("SELECT count(*) FROM words WHERE words MATCH ?1", [.Text(wanted)])?.to_u64()
+}
+
+pub fn Store.count(mut s: Store) -> u64 fails { Error } { s.number("SELECT count(*) FROM items", [])?.to_u64() }
+
+pub fn Store.count_kind(mut s: Store, kind: Kind) -> u64 fails { Error } {
+    s.number("SELECT count(*) FROM items WHERE kind=?1", [.Text(kind.text())])?.to_u64()
+}
+
+/// The value kept under `name`, or 0.
+pub fn Store.mark(mut s: Store, name: str) -> i64 fails { Error } { s.number("SELECT value FROM marks WHERE name=?1", [.Text(name)])? }
+
+priv fn Store.number(mut s: Store, sql: str, params: [cue.sqlite.Param]) -> i64 fails { Error } {
+    try { s.db.number(sql, params)? ?? 0 } catch { e => fail Error.Database(e.why) }
+}
+
+pub fn Store.set_mark(mut s: Store, name: str, value: i64) fails { Error } {
+    try { s.db.run("INSERT INTO marks VALUES(?1,?2) ON CONFLICT(name) DO UPDATE SET value=?2", [.Text(name), .Int(value)])? } catch { e => fail Error.Database(e.why) }
+}
+
+/// Forgets what was last seen before the retention.
+pub fn Store.trim(mut s: Store, settings: cue.settings.Settings, now_ms: i64) fails { Error } {
+    let oldest = cutoff(settings, now_ms)
+    try {
+        s.db.run("BEGIN", [])?
+        s.db.run("DELETE FROM seen WHERE at<?1", [.Int(hour(oldest))])?
+        let old: Vec<i64> = []
+        s.db.each("SELECT id FROM items WHERE last_seen<?1", [.Int(oldest)], { row => old.push(row.int(0)) })?
+        for id in old {
+            s.db.run("DELETE FROM words WHERE rowid=?1", [.Int(id)])?
+            s.db.run("DELETE FROM seen WHERE item=?1", [.Int(id)])?
+            s.db.run("DELETE FROM items WHERE id=?1", [.Int(id)])?
+        }
+        s.db.run("COMMIT", [])?
+    } catch {
+        e => {
+            let _ = try s.db.run("ROLLBACK", [])
+            fail Error.Database(e.why)
+        }
+    }
+}
+
+/// Forgets everything, and keeps an import from bringing back what is older than now.
+pub fn Store.clear(mut s: Store, now_ms: i64) fails { Error } {
+    try { s.db.script("DELETE FROM seen; DELETE FROM words; DELETE FROM items;")? } catch { e => fail Error.Database(e.why) }
+    s.set_mark("floor", now_ms)?
+    try { s.db.script("VACUUM")? } catch { e => fail Error.Database(e.why) }
+}

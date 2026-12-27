@@ -1,37 +1,51 @@
 # Cue in Blood
 
-An experiment: [Cue](https://github.com/Orkhyd/cue) rewritten in [Blood](https://github.com/anomalyco/blood) 0.0.24, for Windows, without a C file.
+[Cue](https://github.com/Orkhyd/cue) for Windows, rewritten in [Blood](https://github.com/anomalyco/blood) 0.0.24, without a C file.
 
-Tap **right Ctrl** in a prompt or a chat: Claude Code suggests the rest above the text box. **Tab Tab** adds it, **Enter** adds and sends it, **Esc** or typing on drops it, right Ctrl again asks for another.
+- **Right Ctrl** in a prompt, a chat or a web page: Claude Code writes the rest in grey, right after your text. Tap again for another one.
+- **Tab Tab** adds it. **Enter** adds and sends it. **Esc**, a click or typing on drops it.
+- Write *the page about SQLite I saw yesterday* in a prompt: Cue offers its link. **↓** and **↑** choose another.
+
+Where the text cannot go inside the box, as in a terminal, a small label shows it.
 
 ## Run
 
-Exit the C# Cue from its tray icon first, then start `cue.exe`. Close its window to stop it.
+Exit the C# Cue from its tray icon first, then start `cue.exe`. Keep the `fonts` folder next to it. Cue lives in the tray: pause, start with Windows, settings, forget everything, exit.
 
-- `cue read` tells which app and how much text it can see, never the text itself.
-- `cue ask "Thanks for the draft, I'll"` tests the Claude account.
+It reads the same `%LOCALAPPDATA%\Cue\settings.json` as the C# version, and keeps its own memory in `memory.cue` there.
 
-It uses the Claude account set in `%LOCALAPPDATA%\Cue\settings.json`, if there is one.
+| Command | |
+| --- | --- |
+| `cue mcp` | lets an agent search your memory: `claude mcp add cue -- C:\path\to\cue.exe mcp` |
+| `cue search <words>`, `cue offer <prompt>`, `cue stats` | look in the memory |
+| `cue import`, `cue clear --yes` | while Cue is not running |
+| `cue read` | what Cue sees of the text box in front: sizes and font, never the text |
 
-## What leaves the PC
+Cue is a window program, so a console shows these answers only through a pipe: `cue stats | more`.
 
-On right Ctrl only: the app's name, the end of the text on screen and your draft go to Claude through your own login. What looks like a password or a key is hidden first, by simple patterns that can miss one. It stores nothing.
+## What it keeps, and what leaves the PC
 
-## Not there
+The pages and windows you look at, your browsers' history and your prompts stay on this PC for 90 days, in one file encrypted with a key that only your Windows user can open. Private windows, banks and the apps you exclude are left out.
 
-Links from your history, grey text inside the text box (a label shows it instead), browsers, a tray icon, and the other settings.
+On right Ctrl only, the app's name and title, the text on the screen and your draft go to Claude through your own login. What looks like a password, a key or a card number is hidden first, by patterns that can miss one.
 
 ## Build
 
+    blood pkg lock
     blood check && blood lint && blood test --engine vm
     blood build cue.main -o cue.exe
 
-The build needs Clang, the Visual C++ tools and the Windows SDK. GitHub Actions has them: each push builds `cue.exe` there and presses the real keys against a small chat window (`scripts/try-keys.ps1`).
+The build needs Clang, the Visual C++ tools and the Windows SDK. GitHub Actions has them: each push builds `cue.exe` there and presses the real keys in a chat window, in Edge and in the tray menu (`scripts/try-keys.ps1`). `cue draw <folder>` draws every look to files.
 
 | File | What it does |
 | --- | --- |
-| `keys.blood` | what each key means |
-| `prompt.blood` | finds the draft in a terminal, joins draft and answer |
-| `com.blood`, `screen.blood` | reads the text box through UI Automation |
-| `ask.blood` | hides secrets, asks Claude Code |
-| `win.blood`, `app.blood` | keyboard hook, label, typing |
+| `keys`, `keyboard` | what each key means, and the hooks that read them |
+| `automation`, `screen`, `caret` | the text box in front: its text, its page, its cursor and font |
+| `canvas`, `letters` | Direct2D and DirectWrite, called from Blood |
+| `ghost`, `label`, `motion`, `view` | the grey text, the label, and how they move |
+| `ask`, `prompt`, `privacy` | what Claude gets, and what is hidden from it |
+| `worker`, `memory`, `importers`, `store`, `vault` | what is remembered, and its encryption |
+| `query`, `search`, `mcp`, `commands` | finding it again |
+| `app`, `tray`, `note`, `win`, `com` | the window, the tray icon, and Windows itself |
+
+Inter, in `fonts`, is under the SIL Open Font License.

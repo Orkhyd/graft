@@ -13,6 +13,10 @@ const LONGEST_PAGE: u32 = 40_000
 const LONGEST_SCREEN: u64 = 12_000
 const REMEMBERED_NO: u64 = 5
 const ARRIVE_MS: i64 = 2500
+const LONGEST_KEPT: u32 = 8000
+const TICK_MS: u32 = 1000
+const IDLE_MS: i64 = 120_000
+const TIMER: u32 = 0x0113
 
 /// The thread that reads the screen and asks Claude. It sends its answers to `window`.
 pub extern service Threads {
@@ -22,24 +26,29 @@ pub extern service Threads {
 
 @c_fn("cue_worker")
 pub fn work(window: u64) -> u32 {
-    provide { std.Unsafe, cue.win.User, cue.win.Kernel, cue.com.Ole, cue.canvas.Direct, cue.view.Displays, cue.screen.Desktop, std.sys.Host } { serve(window) }
+    provide { std.Unsafe, cue.win.User, cue.win.Kernel, cue.com.Ole, cue.canvas.Direct, cue.view.Displays, cue.screen.Desktop, cue.vault.Protection, std.sys.Host } { serve(window) }
     0
 }
+
+/// What Tab Tab would type: Claude's words, or one of the links.
+enum Answer { Words { text: str }, Links { hits: Vec<cue.search.Hit>, at: u64, ticket: u64, typed: u64 } }
 
 struct Pending {
     window: u64
     draft: str
     near: cue.win.Rect
     caret: Option<cue.ghost.Caret>
-    answer: str
+    answer: Answer
 }
 
 struct Worker {
     window: u64
     home: str
     settings: cue.settings.Settings
+    rules: cue.privacy.Rules
     reader: cue.screen.Reader
     finder: cue.caret.Finder
+    memory: Option<cue.memory.Memory>
     pending: Option<Pending> = .None
     asked_in: u64 = 0
     asked: str = ""
@@ -56,19 +65,144 @@ pub fn own_font() -> str needs { cue.win.Kernel, cue.com.Ole, std.Unsafe } {
     "${program[0..end]}\\fonts\\Inter.ttf"
 }
 
-priv fn serve(window: u64) needs { cue.win.User, cue.win.Kernel, cue.com.Ole, cue.canvas.Direct, cue.view.Displays, cue.screen.Desktop, std.sys.Process, std.sys.Env, std.sys.Fs, std.Unsafe } {
+priv fn serve(window: u64) needs { cue.win.User, cue.win.Kernel, cue.com.Ole, cue.canvas.Direct, cue.view.Displays, cue.screen.Desktop, cue.vault.Protection, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.Unsafe } {
     let message = cue.com.Ole.alloc(48)
     let .Some(reader) = cue.screen.Reader.new() else { return }
     let .Some(letters) = cue.letters.Letters.new(own_font()) else { return }
+    let .Some(rules) = (try cue.privacy.Rules.new()).ok() else { return }
     let home = home()
-    let w = Worker { window, settings: cue.settings.load(home), home, reader, finder: cue.caret.Finder.new(letters) }
-    while cue.win.User.get_message(message, 0, 0, 0) > 0 {
+    let settings = (try cue.commands.settings(home)).ok() ?? cue.settings.Settings {}
+    let w = Worker { window, settings, home, rules, reader, finder: cue.caret.Finder.new(letters), memory: .None }
+    let opened = try cue.memory.Memory.open(w.home)
+    match opened {
+        .Ok(memory) => w.memory = .Some(move memory)
+        .Err(e) => w.tell(0, .Say { lasts: 9000 }, cue.win.Rect { left: 40, top: 80, right: 640, bottom: 80 }, e.why)
+    }
+    cue.win.User.timer(0, 0, TICK_MS, 0)
+    let last = false
+    while !last {
+        if w.is_importing() && cue.win.User.peek_message(message, 0, 0, 0, 0) == 0 {
+            w.keep_books({ m, s => m.import_more(s) })
+            continue
+        }
+        if cue.win.User.get_message(message, 0, 0, 0) <= 0 { break }
         let kind = cue.win.take<u32>(message + 8)
         let value = cue.win.take<u64>(message + 16)
         if kind == ASK { w.reply(value, { => cue.win.User.peek_message(message, 0, STOP, STOP, 1) != 0 }) }
         if kind == INSERT { w.insert(value == 1) }
-        if kind == QUIT { return }
+        if kind == LOOK { w.look(value, cue.win.take<u64>(message + 24)) }
+        if kind == CHOOSE { w.choose(value == 1) }
+        if kind == PAUSE { w.settings.paused = value == 1 }
+        if kind == FORGET { w.keep_books({ m, _ => m.forget() }) }
+        if kind == TIMER && !w.settings.paused { w.tick() }
+        last = kind == QUIT
     }
+    w.keep_books({ m, _ => m.save() })
+}
+
+priv fn Worker.is_importing(w: Worker) -> bool { if w.memory is .Some(m) { !w.settings.paused && m.is_importing() } else { false } }
+
+priv fn Worker.keep_books(mut w: Worker, what: (mut cue.memory.Memory, cue.settings.Settings) -> ()) {
+    let held = w.memory.take()
+    if held is .Some(m) {
+        what(mut m, w.settings)
+        w.memory = .Some(move m)
+    }
+}
+
+/// Once a second: keeps the page or window that has been in front for a while.
+priv fn Worker.tick(mut w: Worker) needs { cue.win.User, cue.win.Kernel, cue.com.Ole, cue.screen.Desktop, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.Unsafe } {
+    let .Some(m) = w.memory.take() else { return }
+    let window = cue.screen.Desktop.foreground()
+    let now = cue.win.Kernel.ticks().to_i64()
+    m.tend(w.settings, now)
+    let title = cue.screen.title_of(window)
+    if window != 0 && idle_ms() < IDLE_MS && m.is_due(window, title, now) {
+        let seen = w.seen(window, title)
+        if seen is .Some(item) && cue.screen.title_of(window) == title { m.keep(item, w.settings) }
+    }
+    w.memory = .Some(move m)
+}
+
+priv fn idle_ms() -> i64 needs { cue.win.User, cue.win.Kernel, cue.com.Ole, std.Unsafe } {
+    let at = cue.com.Ole.alloc(8)
+    if at == 0 { return 0 }
+    defer cue.com.Ole.free(at)
+    cue.win.put<u32>(at, 8)
+    if cue.win.User.last_input(at) == 0 { return 0 }
+    let now = cue.win.Kernel.ticks() & 0xFFFF_FFFF
+    let then = cue.win.take<u32>(at + 4).to_u64()
+    if now < then { 0 } else { (now - then).to_i64() }
+}
+
+/// What to remember of the window in front.
+priv fn Worker.seen(mut w: Worker, window: u64, title: str) -> Option<cue.store.Item> needs { cue.com.Ole, cue.screen.Desktop, std.sys.Clock, std.Unsafe } {
+    let app = cue.screen.app_of(window)
+    if app.is_empty() || title.is_empty() || window == w.window || cue.settings.named(w.settings.excluded_apps, app) { return .None }
+    let at = cue.commands.now().ms
+    if cue.settings.named(w.settings.browser_apps, app) {
+        if w.reader.is_private(window, w.rules) { return .None }
+        let .Some(page) = w.reader.page(window, LONGEST_KEPT) else { return .None }
+        if page.url.is_empty() { return .None }
+        return .Some(cue.store.Item { kind: .Web, app, title: title.clone(), url: page.url, text: if w.settings.capture_page_text { page.text } else { "" }, at })
+    }
+    let reads = w.settings.capture_page_text && cue.settings.named(w.settings.chat_apps, app)
+    let text = if reads && w.reader.page(window, LONGEST_KEPT) is .Some(page) { page.text } else { "" }
+    .Some(cue.store.Item { kind: .App, app, title: title.clone(), text, at })
+}
+
+/// How much the user has typed by now.
+priv fn typed_now() -> u64 needs { cue.win.User, cue.com.Ole, std.Unsafe } {
+    let at = cue.keyboard.shared_at()
+    if at == 0 { 0 } else { cue.win.take<u64>(at) }
+}
+
+/// Offers a link when the draft ends with words about something the user saw.
+priv fn Worker.look(mut w: Worker, then: u64, ticket: u64) needs { cue.win.User, cue.win.Kernel, cue.com.Ole, cue.view.Displays, cue.screen.Desktop, std.sys.Clock, std.Unsafe } {
+    if typed_now() != then { return }
+    let .Some(f) = w.reader.focused(w.settings) else { return }
+    defer f.drop()
+    if !is_agent(w.settings, f) { return }
+    let .Some(draft) = typed(f) else { return }
+    if draft.trim().is_empty() { return }
+    let hits: Vec<cue.search.Hit> = []
+    w.keep_books({ m, s => hits = m.offers(draft, s) })
+    if hits.is_empty() || typed_now() != then || cue.screen.Desktop.foreground() != f.window { return }
+    let caret = (try w.finder.find(w.reader, f)).ok()
+    let p = Pending { window: f.window, draft, near: f.near(), caret, answer: Answer.Links { hits, at: 0, ticket, typed: then } }
+    w.offer(p)
+    w.pending = .Some(p)
+}
+
+priv fn Worker.offer(w: Worker, p: Pending) needs { cue.win.User, cue.com.Ole, std.Unsafe } {
+    let .Links { hits, at, ticket, typed } = p.answer else { return }
+    let item = hits[at].item
+    let is_prompt = item.kind is .Prompt
+    let text = cue.search.one_line(if is_prompt { item.text } else if item.title.is_empty() { item.url } else { item.title })
+    let host = host_of(item.url)
+    let detail = if is_prompt { item.app.clone() } else if host.starts_with("www.") { host[4..host.len()].clone() } else { host }
+    let count = if hits.len() > 1 { "↓ ${at + 1}/${hits.len()}" } else { "" }
+    cue.note.Note { ticket, kind: .Offer { choices: hits.len() }, near: p.near, caret: p.caret.clone(), text, detail, count, whole: cue.search.insertion(item), typed: .Some(typed) }.post(w.window, cue.keyboard.NOTE)
+}
+
+priv fn Worker.choose(mut w: Worker, next: bool) needs { cue.win.User, cue.com.Ole, std.Unsafe } {
+    let .Some(p) = w.pending.take() else { return }
+    if p.answer is .Links { hits, at, ticket, typed } {
+        let to = (if next { at + 1 } else { at + hits.len() - 1 }) % hits.len()
+        p.answer = Answer.Links { hits: hits.clone(), at: to, ticket, typed: typed_now() }
+        w.offer(p)
+    }
+    w.pending = .Some(p)
+}
+
+/// The host in an address, without its port.
+pub fn host_of(url: str) -> str {
+    let from = std.text.find(url, "://") ?? url.len()
+    if from == url.len() { return "" }
+    let rest = url[from + 3..url.len()]
+    let end = rest.len()
+    for mark in ["/", "?", "#", ":"] { end = std.num.min(end, std.text.find(rest, mark) ?? end) }
+    std.text.lower(rest[0..end])
 }
 
 priv fn Worker.tell(w: Worker, ticket: u64, kind: cue.note.Kind, near: cue.win.Rect, text: str) needs { cue.win.User, cue.com.Ole, std.Unsafe } {
@@ -79,7 +213,7 @@ priv fn Worker.tell(w: Worker, ticket: u64, kind: cue.note.Kind, near: cue.win.R
 priv fn is_agent(s: cue.settings.Settings, f: cue.screen.Focus) -> bool {
     if f.terminal { return true }
     if !cue.settings.named(s.browser_apps, f.app) { return cue.settings.named(s.agent_apps, f.app) }
-    let host = cue.privacy.host_of(f.url)
+    let host = host_of(f.url)
     for one in s.agent_hosts { if cue.privacy.host_is(host, one) { return true } }
     false
 }
@@ -113,7 +247,7 @@ priv fn Worker.reply(mut w: Worker, ticket: u64, stop: () -> bool) needs { cue.w
         w.tell(ticket, say, f.near(), "${f.app} is not in ChatApps or AgentApps in the settings.")
         return
     }
-    if browser && (w.reader.is_private(f.window) || cue.privacy.clean_url(f.url, w.settings).is_none()) {
+    if browser && (w.reader.is_private(f.window, w.rules) || w.rules.clean_url(f.url, w.settings.excluded_hosts).is_none()) {
         w.tell(ticket, say, f.near(), "Not on this page: it is private or excluded.")
         return
     }
@@ -131,7 +265,7 @@ priv fn Worker.reply(mut w: Worker, ticket: u64, stop: () -> bool) needs { cue.w
         app: f.app.clone(), title: cue.screen.title_of(f.window), agent, screen: part_of(screen, agent || !browser), draft: draft.clone(), unwanted: w.unwanted.slice(first, w.unwanted.len())
         model: w.settings.reply_model.clone(), config: w.settings.claude_config_dir.clone(), folder: "${w.home}\\empty"
     }
-    let answer = try { cue.ask.claude(question, stop)? } catch {
+    let answer = try { cue.ask.claude(question, w.rules, stop)? } catch {
         cue.ask.Error { why } => {
             w.tell(ticket, .Say { lasts: 5000 }, f.near(), why)
             return
@@ -147,7 +281,7 @@ priv fn Worker.reply(mut w: Worker, ticket: u64, stop: () -> bool) needs { cue.w
     }
     w.unwanted.push(answer.clone())
     cue.note.Note { ticket, kind: .Suggest, near: f.near(), caret: caret.clone(), text: answer.clone() }.post(w.window, cue.keyboard.NOTE)
-    w.pending = .Some(Pending { window: f.window, draft, near: f.near(), caret, answer })
+    w.pending = .Some(Pending { window: f.window, draft, near: f.near(), caret, answer: Answer.Words { text: answer } })
 }
 
 /// Tells whether `window` still has the keyboard, in a box that holds `draft`.
@@ -163,14 +297,18 @@ priv fn bare(s: str) -> str { cue.prompt.one_line(s).replace(" ", "") }
 priv fn Worker.insert(mut w: Worker, send: bool) needs { cue.win.User, cue.win.Kernel, cue.com.Ole, cue.screen.Desktop, std.Unsafe } {
     let now = w.pending.take()
     let .Some(p) = now else { return }
-    w.unwanted.clear()
+    let answer = match p.answer {
+        .Words { text } => text.clone()
+        .Links { hits, at, .. } => cue.search.insertion(hits[at].item)
+    }
+    if p.answer is .Words { .. } { w.unwanted.clear() }
     if !w.still(p.window, p.draft) {
-        w.tell(0, .Say { lasts: 2500 }, p.near, "Not added: the text box changed.")
+        if p.answer is .Words { .. } { w.tell(0, .Say { lasts: 2500 }, p.near, "Not added: the text box changed.") } else { w.tell(0, .Hide, p.near, "") }
         return
     }
     if cue.screen.Desktop.foreground() != p.window { return }
-    cue.win.type_text(p.answer)
-    let all = w.arrived(p.window, bare("${p.draft}${p.answer}"))
+    cue.win.type_text(answer)
+    let all = w.arrived(p.window, bare("${p.draft}$answer"))
     if all { cue.win.Kernel.sleep(40) }
     w.tell(0, .Hide, p.near, "")
     if !send || cue.screen.Desktop.foreground() != p.window { return }

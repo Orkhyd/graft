@@ -207,17 +207,17 @@ pub fn Reader.page(mut r: Reader, window: u64, longest: u32) -> Option<Page> nee
 }
 
 /// Tells whether a browser window is a private one. When it cannot be read, it counts as private.
-pub fn Reader.is_private(mut r: Reader, window: u64) -> bool needs { Desktop, cue.com.Ole, std.Unsafe } {
-    if cue.privacy.is_private_window(title_of(window)) { return true }
+pub fn Reader.is_private(mut r: Reader, window: u64, rules: cue.privacy.Rules) -> bool needs { Desktop, cue.com.Ole, std.Unsafe } {
+    if rules.is_private_window(title_of(window)) { return true }
     for (known, answer) in r.hidden { if known == window { return answer } }
     let .Some(root) = r.automation.of_window(window) else { return true }
-    let found = cue.privacy.is_private_window(root.words(cue.automation.NAME))
+    let found = rules.is_private_window(root.words(cue.automation.NAME))
     let queue: Vec<cue.automation.Element> = [root]
     let next: u64 = 0
     while !found && next < queue.len() && next < PRIVATE_LOOKS {
         for child in r.automation.children(queue[next]) {
             let inside = !child.is_a(cue.automation.DOCUMENT) && !child.is_a(cue.automation.TAB_ITEM)
-            if inside && child.is_a(cue.automation.BUTTON) && cue.privacy.is_private_window(child.words(cue.automation.NAME)) { found = true }
+            if inside && child.is_a(cue.automation.BUTTON) && rules.is_private_window(child.words(cue.automation.NAME)) { found = true }
             if inside { queue.push(child) } else { child.drop() }
         }
         next += 1

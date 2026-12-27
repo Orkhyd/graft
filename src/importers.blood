@@ -1,0 +1,173 @@
+namespace cue.importers
+
+const MOST_AT_ONCE: u64 = 500
+const EPOCH_1601_MS: i64 = 11_644_473_600_000
+
+const CHROMIUM_FOLDERS: [(str, str); 5] = [
+    ("chrome", r"Google\Chrome"), ("msedge", r"Microsoft\Edge"), ("brave", r"BraveSoftware\Brave-Browser"), ("vivaldi", "Vivaldi"), ("chromium", "Chromium"),
+]
+const FIREFOX_FOLDERS: [(str, str); 3] = [("firefox", r"Mozilla\Firefox\Profiles"), ("zen", r"zen\Profiles"), ("librewolf", r"librewolf\Profiles")]
+
+const CHROMIUM_VISITS: str = "SELECT u.url, u.title, v.visit_time/1000-11644473600000, '' FROM visits v JOIN urls u ON u.id=v.url WHERE v.visit_time>?1"
+const FIREFOX_VISITS: str = "SELECT p.url, p.title, v.visit_date/1000, p.description FROM moz_historyvisits v JOIN moz_places p ON p.id=v.place_id WHERE v.visit_date>?1 AND v.visit_type NOT IN (4,7,8)"
+
+@derive(Copy, Eq, Show)
+pub enum Format { Chromium, Firefox, Prompts }
+
+/// One history file, and the app its items come from.
+pub struct Source { pub app: str, pub format: Format, pub path: str }
+pub struct Error { pub why: str }
+
+/// An import under way. `report` has one line for each finished source.
+pub struct Import {
+    pub report: Vec<str>
+    priv sources: Vec<Source>
+    priv at: u64
+    priv items: Option<Vec<cue.store.Item>>
+    priv added: u64
+    priv kept: u64
+}
+
+pub fn Import.new(settings: cue.settings.Settings) -> Import needs { std.sys.Env, std.sys.Fs } {
+    Import { report: [], sources: if settings.paused { [] } else { sources(settings) }, at: 0, items: .None, added: 0, kept: 0 }
+}
+
+/// Reads one source, or adds at most 500 of its items. Returns whether more remains.
+pub fn Import.step(mut i: Import, mut store: cue.store.Store, settings: cue.settings.Settings, now_ms: i64) -> bool needs { std.sys.Fs } fails { cue.store.Error } {
+    if settings.paused { return false }
+    if i.at == i.sources.len() {
+        store.trim(settings, now_ms)?
+        return false
+    }
+    let source = i.sources[i.at].clone()
+    let mark = "${source.app}|${source.path}"
+    let .Some(items) = i.items else {
+        let since = std.num.max(std.num.max(store.mark(mark)?, store.mark("floor")?), cue.store.cutoff(settings, now_ms))
+        match (try read(source, since)) {
+            .Ok(found) => {
+                i.items = .Some(found)
+                i.added = 0
+                i.kept = 0
+            }
+            .Err(e) => {
+                i.report.push("${source.app}: ${e.why}")
+                i.at += 1
+            }
+        }
+        return true
+    }
+    let end = std.num.min(i.added + MOST_AT_ONCE, items.len())
+    i.kept += store.add_all(items.view_of()[i.added..end], settings, now_ms)?
+    i.added = end
+    if end < items.len() { return true }
+    if !items.is_empty() {
+        let newest = items[0].at
+        for item in items { newest = std.num.max(newest, item.at) }
+        store.set_mark(mark, newest)?
+    }
+    i.report.push("${source.app}: ${items.len()} new, ${i.kept} kept")
+    i.items = .None
+    i.at += 1
+    true
+}
+
+/// The histories on this PC that `settings` allows.
+pub fn sources(settings: cue.settings.Settings) -> Vec<Source> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<Source> = []
+    if settings.import_browser_history {
+        if std.sys.Env.var_non_empty("LOCALAPPDATA") is .Some(local) {
+            for (app, folder) in CHROMIUM_FOLDERS { add_profiles(mut out, app, .Chromium, "$local\\$folder\\User Data", "History") }
+        }
+        if std.sys.Env.var_non_empty("APPDATA") is .Some(roaming) {
+            for (app, folder) in FIREFOX_FOLDERS { add_profiles(mut out, app, .Firefox, "$roaming\\$folder", "places.sqlite") }
+        }
+    }
+    if settings.import_agent_prompts {
+        let home = std.sys.Env.var_non_empty("USERPROFILE") ?? ""
+        let folders: Vec<str> = []
+        for folder in [settings.claude_config_dir.clone(), std.sys.Env.var_non_empty("CLAUDE_CONFIG_DIR") ?? "", if home.is_empty() { "" } else { "$home\\.claude" }] {
+            if folder.is_empty() || folders.contains(std.text.lower(folder)) { continue }
+            folders.push(std.text.lower(folder))
+            add_file(mut out, "Claude Code", .Prompts, move "$folder\\history.jsonl")
+        }
+        if !home.is_empty() { add_file(mut out, "Codex", .Prompts, move "$home\\.codex\\history.jsonl") }
+    }
+    out
+}
+
+priv fn add_profiles(mut out: Vec<Source>, app: str, format: Format, root: str, name: str) needs { std.sys.Fs } {
+    for entry in std.sys.Fs.list(root) ?? [] { if entry.kind is .Dir { add_file(mut out, app, format, move "$root\\${entry.name}\\$name") } }
+}
+
+priv fn add_file(mut out: Vec<Source>, app: str, format: Format, move path: str) needs { std.sys.Fs } {
+    if std.sys.Fs.exists(path) ?? false { out.push(Source { app: app.clone(), format, path }) }
+}
+
+/// The items of `source` later than `since`, in Unix ms. The file may be open in its browser, and no copy reaches the disk.
+pub fn read(source: Source, since: i64) -> Vec<cue.store.Item> needs { std.sys.Fs } fails { Error } {
+    let file = try { std.sys.Fs.read(source.path)? } catch { std.sys.IoError { kind, .. } => fail Error { why: "the history cannot be read ($kind)" } }
+    if source.format is .Prompts { return prompts(source.app, file, since) }
+    let log = std.sys.Fs.read("${source.path}-wal") ?? []
+    match source.format {
+        .Chromium => visits(source.app, file, log, CHROMIUM_VISITS, (since + EPOCH_1601_MS + 1) * 1000 - 1)?,
+        .Firefox | .Prompts => visits(source.app, file, log, FIREFOX_VISITS, (since + 1) * 1000 - 1)?,
+    }
+}
+
+priv fn visits(app: str, file: Vec<u8>, log: Vec<u8>, sql: str, since: i64) -> Vec<cue.store.Item> fails { Error } {
+    let rows = try {
+        provide { std.sys.MemFs } {
+            std.sys.Fs.write("/history", file)?
+            if !log.is_empty() { std.sys.Fs.write("/history-wal", log)? }
+            let db = bsqlite.Database.open("/history")?
+            let found = try db.query_params(sql, [bsqlite.OwnedVal.Int(since)])
+            bsqlite.Database.close(move db)
+            found?.rows
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => fail Error { why: "the history cannot be read ($kind)" },
+        e => fail Error { why: "the history cannot be read (${bsqlite.error_text(e)})" },
+    }
+    let out: Vec<cue.store.Item> = Vec.with_capacity(rows.len())
+    for row in rows {
+        out.push(cue.store.Item {
+            kind: .Web,
+            app: app.clone(),
+            url: row.vals[0].as_str() ?? "",
+            title: row.vals[1].as_str() ?? "",
+            at: row.vals[2].as_i64() ?? 0,
+            text: row.vals[3].as_str() ?? "",
+        })
+    }
+    out
+}
+
+priv fn prompts(app: str, file: Vec<u8>, since: i64) -> Vec<cue.store.Item> {
+    let out: Vec<cue.store.Item> = []
+    for line in std.text.from_utf8_lossy(file).split("\n") {
+        let .Ok(v) = (try std.json.Value.parse(line)) else { continue }
+        let .Some(text) = text_of(v, if has(v, "display") { "display" } else { "text" }) else { continue }
+        let at = if has(v, "timestamp") { number_of(v, "timestamp") } else { number_of(v, "ts") * 1000 }
+        if text.trim().is_empty() || text.starts_with("/") || at <= since { continue }
+        out.push(cue.store.Item { kind: .Prompt, app: app.clone(), title: last_part(text_of(v, "project") ?? ""), text, at })
+    }
+    out
+}
+
+priv fn has(v: std.json.Value, name: str) -> bool { v.get_view(name) is .Some(_) }
+
+priv fn text_of(v: std.json.Value, name: str) -> Option<str> {
+    let .Some(own) = v.get_view(name) else { return .None }
+    own.as_str()
+}
+
+priv fn number_of(v: std.json.Value, name: str) -> i64 {
+    let .Some(own) = v.get_view(name) else { return 0 }
+    own.as_i64() ?? 0
+}
+
+priv fn last_part(folder: str) -> str {
+    let out = ""
+    for part in folder.replace("\\", "/").split("/") { if !part.is_empty() { out = part.clone() } }
+    out
+}

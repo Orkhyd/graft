@@ -18,7 +18,7 @@ pub shareable extern service User {
     fn send_input(count: u32, inputs: u64, size: i32) -> u32 = "SendInput";
     fn get_message(at: u64, window: u64, first: u32, last: u32) -> i32 = "GetMessageW";
     fn peek_message(at: u64, window: u64, first: u32, last: u32, remove: u32) -> i32 = "PeekMessageW";
-    fn quit(code: i32) = "PostQuitMessage";
+    fn last_input(at: u64) -> i32 = "GetLastInputInfo";
     fn dispatch(at: u64) -> i64 = "DispatchMessageW";
     fn post(window: u64, message: u32, w: u64, l: u64) -> i32 = "PostMessageW";
     fn post_thread(thread: u32, message: u32, w: u64, l: u64) -> i32 = "PostThreadMessageW";

@@ -1,0 +1,78 @@
+namespace cue.memory
+
+const DWELL_MS: i64 = 3_000
+const AGAIN_MS: i64 = 60_000
+const IMPORT_MS: i64 = 600_000
+
+pub struct Error { pub why: str }
+
+/// What Cue remembers, and when it last added to it.
+pub struct Memory {
+    store: cue.store.Store
+    parser: cue.query.Parser
+    import: Option<cue.importers.Import> = .None
+    front: u64 = 0
+    title: str = ""
+    since: i64 = 0
+    kept: Option<i64> = .None
+    imported: Option<i64> = .None
+}
+
+pub fn Memory.open(home: str) -> Memory needs { cue.vault.Protection, cue.com.Ole, std.sys.Fs, std.sys.Random, std.Unsafe } fails { Error } {
+    try {
+        let key = cue.vault.key(home)?
+        Memory { store: cue.store.Store.open("$home\\${cue.commands.MEMORY_FILE}", key, cue.privacy.Rules.new()?)?, parser: cue.query.Parser.new()? }
+    } catch {
+        cue.vault.Error { why } => fail Error { why }
+        regex.Refused { why, .. } => fail Error { why }
+        e => fail Error { why: e.text() }
+    }
+}
+
+pub fn Memory.is_importing(m: Memory) -> bool { m.import.is_some() }
+
+/// Every ten minutes: saves, and starts to read what the browsers and agents added.
+pub fn Memory.tend(mut m: Memory, settings: cue.settings.Settings, now: i64) needs { std.sys.Env, std.sys.Fs, std.sys.Random } {
+    if m.imported is .Some(at) && now - at < IMPORT_MS { return }
+    m.imported = .Some(now)
+    m.save()
+    m.import = .Some(cue.importers.Import.new(settings))
+}
+
+/// Imports a little. The next piece is due as long as `is_importing`.
+pub fn Memory.import_more(mut m: Memory, settings: cue.settings.Settings) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let .Some(import) = m.import.take() else { return }
+    if (try import.step(mut m.store, settings, cue.commands.now().ms)).ok() ?? false { m.import = .Some(move import) } else { m.save() }
+}
+
+/// Tells whether the window in front has been there long enough to be remembered, or again.
+pub fn Memory.is_due(mut m: Memory, window: u64, title: str, now: i64) -> bool {
+    if m.front != window || m.title != title {
+        m.front = window
+        m.title = title.clone()
+        m.since = now
+        m.kept = .None
+        return false
+    }
+    if now - m.since < DWELL_MS { return false }
+    if m.kept is .Some(at) && now - at < AGAIN_MS { return false }
+    m.kept = .Some(now)
+    true
+}
+
+pub fn Memory.keep(mut m: Memory, item: cue.store.Item, settings: cue.settings.Settings) needs { std.sys.Clock } {
+    let one: Vec<cue.store.Item> = [item.clone()]
+    let _ = (try m.store.add_all(one.view_of(), settings, cue.commands.now().ms)).ok()
+}
+
+pub fn Memory.offers(mut m: Memory, draft: str, settings: cue.settings.Settings) -> Vec<cue.search.Hit> needs { std.sys.Clock } {
+    (try cue.search.offers(mut m.store, m.parser, draft, settings, cue.commands.now())).ok() ?? []
+}
+
+pub fn Memory.save(mut m: Memory) needs { std.sys.Fs, std.sys.Random } { let _ = (try m.store.save()).ok() }
+
+pub fn Memory.forget(mut m: Memory) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    m.import = .None
+    let _ = (try m.store.clear(cue.commands.now().ms)).ok()
+    m.save()
+}

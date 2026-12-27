@@ -6,7 +6,7 @@ env:
 jobs:
   rules:
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - name: Get Blood
@@ -21,12 +21,14 @@ jobs:
           $exe = Get-ChildItem "$env:RUNNER_TEMP\blood" -Recurse -Filter blood.exe | Select-Object -First 1
           $exe.DirectoryName | Out-File $env:GITHUB_PATH -Append -Encoding utf8
           "$env:ProgramFiles\LLVM\bin" | Out-File $env:GITHUB_PATH -Append -Encoding utf8
-      - run: blood check
-      - run: blood lint
-      - run: blood test --engine vm
+      - uses: actions/cache@v4
+        with: { path: .db, key: "rules-${{ env.BLOOD }}-${{ github.run_id }}", restore-keys: "rules-${{ env.BLOOD }}-" }
+      - run: blood --db .db check
+      - run: blood --db .db lint
+      - run: blood --db .db test --engine vm
   keys:
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - name: Get Blood
@@ -41,7 +43,9 @@ jobs:
           $exe = Get-ChildItem "$env:RUNNER_TEMP\blood" -Recurse -Filter blood.exe | Select-Object -First 1
           $exe.DirectoryName | Out-File $env:GITHUB_PATH -Append -Encoding utf8
           "$env:ProgramFiles\LLVM\bin" | Out-File $env:GITHUB_PATH -Append -Encoding utf8
-      - run: blood build cue.main -o cue.exe
+      - uses: actions/cache@v4
+        with: { path: .db, key: "keys-${{ env.BLOOD }}-${{ github.run_id }}", restore-keys: "keys-${{ env.BLOOD }}-" }
+      - run: blood --db .db build cue.main -o cue.exe
       - run: .\cue.exe read | Out-Host
       - name: Press the real keys
         shell: powershell

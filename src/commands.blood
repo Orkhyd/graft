@@ -1,0 +1,120 @@
+namespace cue.commands
+
+pub const MEMORY_FILE: str = "memory.cue"
+pub const SETTINGS_FILE: str = "settings.json"
+const USAGE: str = "cue mcp | import | search <words> | offer <prompt> | stats | clear --yes"
+const MOST_RESULTS: u64 = 8
+
+priv struct Failure { why: str }
+
+/// Whether `run` knows this command, so that the key is only read when it is needed.
+pub fn is_known(args: Vec<str>) -> bool {
+    let .Some(name) = args.get_view(0) else { return false }
+    if name == "clear" { return args.len() == 2 && args[1] == "--yes" }
+    if name == "search" || name == "offer" { return args.len() > 1 }
+    name == "mcp" || name == "import" || name == "stats"
+}
+
+/// Runs one command on the memory in the folder `home` and returns the exit code.
+pub fn run(args: Vec<str>, home: str, key: [u8; 32]) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { std.sys.IoError } {
+    if !is_known(args) {
+        std.sys.Stdio.eprintln(USAGE)
+        return 2
+    }
+    let done = try started(args, home, key)
+    match done {
+        .Ok(code) => code,
+        .Err(e) => {
+            std.sys.Stdio.eprintln(e.why)
+            1
+        }
+    }
+}
+
+/// The time, with the time zone of this PC.
+pub fn now() -> cue.query.Now needs { std.sys.Clock } {
+    let at = std.sys.Clock.wall()
+    cue.query.Now { ms: std.i64.div_floor(at.ns, 1_000_000), offset_minutes: (std.sys.Clock.zone_offset(at) ?? 0) / 60 }
+}
+
+/// The settings in `home`. A first start writes the defaults there.
+pub fn settings(home: str) -> cue.settings.Settings needs { std.sys.Fs } fails { cue.settings.Error } {
+    let path = std.path.join(home, SETTINGS_FILE)
+    try {
+        if !std.sys.Fs.exists(path)? {
+            std.sys.Fs.make_dir_all(home)?
+            std.sys.Fs.write_atomic(path, std.bytes.of_str(cue.settings.default_text()).view_of())?
+        }
+        cue.settings.parse_strict(std.text.from_utf8_lossy(std.sys.Fs.read(path)?))?
+    } catch {
+        std.sys.IoError { path, kind } => fail cue.settings.Error { why: "$path: $kind" },
+        cue.settings.Error { why } => fail cue.settings.Error { why: "$path: $why" },
+    }
+}
+
+priv fn started(args: Vec<str>, home: str, key: [u8; 32]) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { Failure } {
+    try {
+        let own = settings(home)?
+        let store = cue.store.Store.open(std.path.join(home, MEMORY_FILE), key, cue.privacy.Rules.new()?)?
+        defer cue.store.Store.close(move store)
+        carried_out(args, home, mut store, own)?
+        0
+    } catch {
+        cue.settings.Error { why } => fail Failure { why },
+        std.sys.IoError { path, kind } => fail Failure { why: "$path: $kind" },
+        regex.Refused { why, .. } => fail Failure { why },
+        e => fail Failure { why: e.text() },
+    }
+}
+
+priv fn carried_out(args: Vec<str>, home: str, mut store: cue.store.Store, own: cue.settings.Settings) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { cue.store.Error, std.sys.IoError, regex.Refused } {
+    let name = args[0].clone()
+    let rest = std.text.join(args.slice(1, args.len()), " ")
+    let at = now()
+    if name == "mcp" { return serve(mut store, own)? }
+    if name == "stats" {
+        let (web, app, prompt) = (store.count_kind(.Web)?, store.count_kind(.App)?, store.count_kind(.Prompt)?)
+        return std.sys.Stdio.write_out("web $web, app $app, prompt $prompt\n${std.path.join(home, MEMORY_FILE)}\n")?
+    }
+    if name == "clear" {
+        store.clear(at.ms)?
+        store.save()?
+        return std.sys.Stdio.write_out("Everything is forgotten.\n")?
+    }
+    if name == "import" {
+        let import = cue.importers.Import.new(own)
+        while import.step(mut store, own, at.ms)? {}
+        store.save()?
+        for line in import.report { std.sys.Stdio.write_out("$line\n")? }
+        return std.sys.Stdio.write_out("${store.count()?} items stored\n")?
+    }
+    let parser = cue.query.Parser.new()?
+    if name == "search" {
+        for hit in cue.search.run(mut store, parser.free(rest, at), own, at.ms, MOST_RESULTS)? {
+            std.sys.Stdio.write_out("${std.text.fmt_f64_fixed(hit.score, 2)}  ${hit.item.title}\n      ${hit.item.url}\n")?
+        }
+        return
+    }
+    let found = cue.search.offer(mut store, parser, rest, own, at)?
+    let line = if found is .Some(hit) { "${std.text.fmt_f64_fixed(hit.score, 2)} ${cue.search.insertion(hit.item)}" } else { "(silent)" }
+    std.sys.Stdio.write_out("$line\n")?
+}
+
+/// Answers an agent until its input ends. It changes nothing, and reads the file again when Cue saved it.
+priv fn serve(mut store: cue.store.Store, own: cue.settings.Settings) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { cue.store.Error, std.sys.IoError, regex.Refused } {
+    let parser = cue.query.Parser.new()?
+    let input = std.bytes.Bytes.new()
+    while std.sys.Stdio.read_in(mut input)? > 0 {
+        let lines = std.bytes.Bytes.into_vec(std.mem.replace(mut input, std.bytes.Bytes.new()))
+        let from: u64 = 0
+        for i in 0..lines.len() {
+            if lines[i] != '\n' { continue }
+            let line = std.text.from_utf8_lossy(lines.view_of()[from..i]).trim()
+            from = i + 1
+            if line.is_empty() { continue }
+            if store.is_outdated() { store.reload()? }
+            if cue.mcp.reply(mut store, parser, own, line, now()) is .Some(answer) { std.sys.Stdio.write_out("$answer\n")? }
+        }
+        input.push_bytes(lines.view_of()[from..lines.len()])
+    }
+}

@@ -2,13 +2,16 @@ Package {
     name: "cue"
     entry: "cue.main"
     windows: Windows { icon: "cue.ico", product: "Cue in Blood", description: "Cue in Blood" }
+    deps: [
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "regex", source: .Blood }
+    ]
     ffi: Ffi {
         symbols: [
             "Shell_NotifyIconW", "ShellExecuteW", "FindResourceW", "LoadResource", "LockResource", "SizeofResource",
             "LookupIconIdFromDirectoryEx", "CreateIconFromResourceEx", "GetSystemMetrics", "CreatePopupMenu", "AppendMenuW",
             "DestroyMenu", "TrackPopupMenu", "GetCursorPos", "SetForegroundWindow", "RegisterWindowMessageW", "MessageBoxW",
             "RegGetValueW", "RegSetKeyValueW", "RegDeleteKeyValueW", "GetModuleFileNameW",
-            "PostQuitMessage",
             "cue_on_key", "cue_on_mouse", "cue_on_message", "cue_worker",
             "GetForegroundWindow", "GetWindow", "SendMessageTimeoutW", "GetPixel", "GetWindowThreadProcessId", "GetWindowTextW", "OpenProcess", "QueryFullProcessImageNameW", "CloseHandle",
             "CoInitializeEx", "CoCreateInstance", "CoTaskMemAlloc", "CoTaskMemFree", "DispCallFunc", "SysStringLen", "SysFreeString", "VariantClear", "SafeArrayDestroy",
@@ -20,8 +23,8 @@ Package {
             "SelectObject", "DeleteObject", "GetModuleHandleW",
             "D2D1CreateFactory", "DWriteCreateFactory", "CreateCompatibleDC", "DeleteDC", "CreateDIBSection", "UpdateLayeredWindow",
             "MonitorFromPoint", "GetMonitorInfoW", "GetDpiForMonitor", "SystemParametersInfoW",
-            "CreateThread", "GetTickCount64", "Sleep", "CreateMutexW", "GetLastError", "WaitForSingleObject",
+            "CreateThread", "CryptProtectData", "CryptUnprotectData", "LocalFree", "GetLastInputInfo", "GetTickCount64", "Sleep", "CreateMutexW", "GetLastError", "WaitForSingleObject",
         ]
-        windows: Link { libs: ["user32", "ole32", "oleaut32", "gdi32", "shell32", "advapi32", "d2d1", "dwrite", "shcore"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+        windows: Link { libs: ["user32", "ole32", "oleaut32", "gdi32", "shell32", "advapi32", "d2d1", "dwrite", "shcore", "crypt32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
 }

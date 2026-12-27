@@ -105,6 +105,23 @@ try {
     [Keys2]::Tap(9); [Keys2]::Tap(9)
     Check 'it works in a web page' (Wait-For { (Room) -like '*see you there and the rest*' })
     [Keys2]::Shot("$Out\browser-after.png")
+    Start-Sleep 5
+    Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
+    Copy-Item "$Out\Discord.exe" "$Out\Codex.exe"; Remove-Item "$Out\now.txt" -ErrorAction SilentlyContinue
+    $chat = Start-Process "$Out\Codex.exe" -PassThru; $null = Wait-For { Test-Path "$Out\now.txt" }; Start-Sleep 2
+    Set-Draft 'look at the page about rooms I saw today'; [Keys2]::Tap(0x20)
+    Check 'a page seen before is offered' (Wait-For { [Keys2]::Label() })
+    Start-Sleep -Milliseconds 500; [Keys2]::Shot("$Out\link.png")
+    [Keys2]::Tap(9); [Keys2]::Tap(9)
+    Check 'Tab Tab adds its address' (Wait-For { (Now) -like '*http://localhost:8123/*' })
+    [Keys2]::Tap(0x20); Start-Sleep -Milliseconds 900
+    Check 'and it is not offered twice' (-not [Keys2]::Label())
+    Set-Draft 'nothing to see here'; [Keys2]::Tap(0x20); Start-Sleep -Milliseconds 900
+    Check 'plain words get no offer' (-not [Keys2]::Label())
+    [Keys2]::TrayMenu(); $null = Wait-For { [Keys2]::MenuOpen() }; Start-Sleep -Milliseconds 250; [Keys2]::ClickItem(7)
+    Check 'Exit writes the memory' ((Wait-For { $app.HasExited }) -and (Test-Path "$home2\Cue\memory.cue"))
+    Check 'which holds no clear text' (-not (Select-String -Path "$home2\Cue\memory.cue" -Pattern 'localhost|Room' -Quiet))
+    & $Cue stats | Out-Host
 }
 finally { Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force; [Keys2]::Shot("$Out\end.png"); $app, $chat | Where-Object { -not $_.HasExited } | Stop-Process -Force }
 if ($script:bad) { exit 1 }

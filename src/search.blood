@@ -1,0 +1,236 @@
+namespace cue.search
+
+pub const OFFER_SCORE: f64 = 0.55
+const SURE_SCORE: f64 = 0.85
+const MOST_OFFERS: u64 = 5
+const MOST_MATCHES: u64 = 400
+const MOST_RECENT: u64 = 500
+const MOST_HITS: u64 = 60
+const LONGEST_LABEL: u64 = 100
+
+const TWEETS: [str; 3] = ["x.com", "twitter.com", "bsky.app"]
+const CHATS: [str; 7] = ["web.whatsapp.com", "discord.com", "app.slack.com", "teams.microsoft.com", "teams.live.com", "messenger.com", "web.telegram.org"]
+const MAILS: [str; 6] = ["mail.google.com", "outlook.live.com", "outlook.office.com", "outlook.office365.com", "outlook.cloud.microsoft", "mail.proton.me"]
+const VIDEOS: [str; 9] = ["youtube.com", "youtu.be", "vimeo.com", "twitch.tv", "dailymotion.com", "loom.com", "tiktok.com", "x.com", "twitter.com"]
+const CODES: [str; 6] = ["github.com", "gitlab.com", "dev.azure.com", "visualstudio.com", "bitbucket.org", "codeberg.org"]
+const RESULT_PAGES: [str; 4] = ["duckduckgo.com/?", "bing.com/search", "ecosia.org/search", "search.brave.com/"]
+const REPO_HOSTS: [str; 3] = ["github.com", "codeberg.org", "bitbucket.org"]
+const NOT_OWNERS: [str; 19] = [
+    "orgs", "settings", "search", "notifications", "features", "marketplace", "topics", "explore", "sponsors", "login",
+    "users", "apps", "collections", "trending", "stars", "about", "account", "dashboard", "workspace",
+]
+
+pub struct Hit { pub item: cue.store.Stored, pub score: f64 }
+
+pub fn run(mut store: cue.store.Store, q: cue.query.Query, settings: cue.settings.Settings, now_ms: i64, limit: u64) -> Vec<Hit> fails { cue.store.Error } {
+    let hits: Vec<Hit> = []
+    if q.terms.is_empty() {
+        for item in move store.recent(q.from, q.to, MOST_RECENT)? {
+            if hits.len() < limit && fits(item, q.source, settings) { hits.push(Hit { item, score: 0.6 }) }
+        }
+        return hits
+    }
+    let found = store.matching(q.terms, q.from, q.to, MOST_MATCHES)?
+    let total = store.count()?.to_f64() + 1.0
+    let weights: Vec<f64> = []
+    let whole = 0.0
+    for n in found.frequencies {
+        let weight = std.f64.ln(1.0 + total / (n.to_f64() + 0.5))
+        weights.push(weight)
+        whole += weight
+    }
+    for m in move found.rows {
+        if !fits(m.item, q.source, settings) { continue }
+        let title = cue.query.fold(m.item.title)
+        let url = cue.query.fold(m.item.url)
+        let got = 0.0
+        for k in 0..weights.len() {
+            if starts_a_word(title, q.terms[k]) { got += weights[k] }
+            else if starts_a_word(url, q.terms[k]) { got += weights[k] * 0.9 }
+            else if (m.words >> k) & 1 == 1 { got += weights[k] * 0.75 }
+        }
+        let days = std.num.max(now_ms - m.item.last_seen, 0).to_f64() / cue.query.DAY.to_f64()
+        hits.push(Hit { item: m.item, score: got / whole + 0.08 * std.f64.exp(-days / 7.0) })
+    }
+    hits.sort_by { a, b => if a.score > b.score { Ordering.Less } else if a.score < b.score { .Greater } else { .Equal } }
+    hits.truncate(limit)
+    hits
+}
+
+pub fn offer(mut store: cue.store.Store, p: cue.query.Parser, draft: str, settings: cue.settings.Settings, now: cue.query.Now) -> Option<Hit> fails { cue.store.Error } {
+    for hit in move offers(mut store, p, draft, settings, now)? { return .Some(hit) }
+    .None
+}
+
+/// At most five things the end of `draft` may point back to, the best first.
+pub fn offers(mut store: cue.store.Store, p: cue.query.Parser, draft: str, settings: cue.settings.Settings, now: cue.query.Now) -> Vec<Hit> fails { cue.store.Error } {
+    let .Some(q) = p.reference(draft, now) else { return [] }
+    let hits = usable(run(mut store, q, settings, now.ms, MOST_HITS)?, q, draft, settings, OFFER_SCORE)
+    if hits.is_empty() && q.timed && q.terms.len() > 1 {
+        let ever = cue.query.Query { terms: q.terms.clone(), source: q.source, from: 0, to: now.ms + cue.query.HOUR, timed: false }
+        hits = usable(run(mut store, ever, settings, now.ms, MOST_HITS)?, ever, draft, settings, SURE_SCORE)
+    }
+    if q.source is .Repo | .Site { hits = main_pages(hits) }
+    let seen = Set.new<str>()
+    let out: Vec<Hit> = []
+    for hit in move hits {
+        let key = if hit.item.url.is_empty() { hit.item.text.clone() } else { without_slash(hit.item.url).clone() }
+        if out.len() < MOST_OFFERS && seen.insert(key) { out.push(hit) }
+    }
+    out
+}
+
+priv fn usable(move hits: Vec<Hit>, q: cue.query.Query, draft: str, settings: cue.settings.Settings, least: f64) -> Vec<Hit> {
+    let out: Vec<Hit> = []
+    for hit in move hits {
+        let url = hit.item.url.clone()
+        let good = if q.source is .Prompt { std.text.lower(hit.item.text.trim()) != std.text.lower(draft.trim()) }
+            else { !url.is_empty() && !is_results_page(url) && !on(host(url), settings.agent_hosts) }
+        if good && hit.score >= least { out.push(hit) }
+    }
+    out
+}
+
+priv fn fits(i: cue.store.Stored, source: cue.query.Source, settings: cue.settings.Settings) -> bool {
+    let at = host(i.url)
+    match source {
+        .Tweet => on(at, TWEETS),
+        .Video => on(at, VIDEOS),
+        .Mail => on(at, MAILS) || std.text.lower(i.app) == "outlook" || i.app == "olk",
+        .Code | .Repo => on(at, CODES),
+        .Message => on(at, CHATS) || (i.kind is .App && cue.settings.named(settings.chat_apps, i.app)),
+        .Prompt => i.kind is .Prompt,
+        .Any | .Site => true,
+    }
+}
+
+priv fn on(at: str, list: [str]) -> bool {
+    for domain in list { if cue.privacy.host_is(at, domain) { return true } }
+    false
+}
+
+priv fn is_one_of(word: str, list: [str]) -> bool {
+    let small = std.text.lower(word)
+    for wanted in list { if small == wanted { return true } }
+    false
+}
+
+/// The host in an address that `clean_url` made.
+priv fn host(url: str) -> str {
+    let (origin, _) = split(url)
+    let from = (std.text.find(origin, "://") ?? return "") + 3
+    let end = std.text.find_from(origin, ":", from) ?? origin.len()
+    origin[from..end].clone()
+}
+
+/// The scheme and host, and the parts of the path.
+priv fn split(url: str) -> (str, Vec<str>) {
+    let from = (std.text.find(url, "://") ?? return (url.clone(), [])) + 3
+    let end = from
+    while end < url.len() && url.byte(end) != '/' && url.byte(end) != '?' && url.byte(end) != '#' { end += 1 }
+    let last = end
+    while last < url.len() && url.byte(last) != '?' && url.byte(last) != '#' { last += 1 }
+    let parts: Vec<str> = []
+    let path: str = url[end..last].clone()
+    for part in path.split("/") { if !part.is_empty() { parts.push(part.clone()) } }
+    (url[0..end].clone(), parts)
+}
+
+priv fn without_slash(url: str) -> str {
+    let end = url.len()
+    while end > 0 && url.byte(end - 1) == '/' { end -= 1 }
+    url[0..end].clone()
+}
+
+priv fn is_results_page(url: str) -> bool {
+    let rest = std.text.strip_prefix(url, "https://") ?? std.text.strip_prefix(url, "http://") ?? url.clone()
+    rest = std.text.strip_prefix(rest, "www.") ?? rest.clone()
+    for start in RESULT_PAGES { if rest.starts_with(start) { return true } }
+    let slash = std.text.find(rest, "/") ?? rest.len()
+    rest.starts_with("google.") && rest[slash..rest.len()].starts_with("/search")
+}
+
+priv fn starts_a_word(text: str, term: str) -> bool {
+    let from: u64 = 0
+    while std.text.find_sub_in(text, from, text.len(), term) is .Some(at) {
+        if at == 0 || !std.text.is_alphanumeric(std.text.Char(std.text.scalar_at(text, std.text.char_start_before(text, at)))) { return true }
+        from = at + term.len()
+    }
+    false
+}
+
+/// A repo means its front page, and a site the page above the ones found.
+priv fn main_pages(hits: Vec<Hit>) -> Vec<Hit> {
+    let places = Map.new<str, u64>()
+    for i in 0..hits.len() {
+        let key = std.text.lower(without_slash(hits[i].item.url))
+        if !places.contains(key) { places.insert(key, i) }
+    }
+    let out: Vec<Hit> = []
+    for hit in hits { out.push(Hit { item: main_page(hit, hits, places), score: hit.score }) }
+    out
+}
+
+priv fn main_page(hit: Hit, hits: Vec<Hit>, places: Map<str, u64>) -> cue.store.Stored {
+    let (origin, parts) = split(hit.item.url)
+    if parts.len() > 1 && is_one_of(host(hit.item.url), REPO_HOSTS) && !is_one_of(parts[0], NOT_OWNERS) {
+        let front = "$origin/${parts[0]}/${parts[1]}"
+        if places.get_cloned(std.text.lower(front)) is .Some(i) { return hits[i].item.clone() }
+        return cue.store.Stored { url: front, title: "${parts[0]}/${parts[1]}", ..hit.item.clone() }
+    }
+    let above = origin
+    for part in parts {
+        if places.get_cloned(std.text.lower(above)) is .Some(i) && hits[i].score >= hit.score - 0.1 { return hits[i].item.clone() }
+        above.push("/$part")
+    }
+    hit.item.clone()
+}
+
+/// What is typed after the draft: one line that cannot send, and no word that opens a menu.
+pub fn insertion(i: cue.store.Stored) -> str {
+    let words: Vec<str> = []
+    for word in one_line(if i.kind is .Prompt { i.text } else { i.title }).split(" ") {
+        let start: u64 = 0
+        while start < word.len() && is_menu_mark(word.byte(start)) { start += 1 }
+        if start < word.len() { words.push(word[start..word.len()].clone()) }
+    }
+    let label = std.text.join(words, " ").replace("\"", "'")
+    label = shortened(label, LONGEST_LABEL, LONGEST_LABEL - 1)
+    if i.kind is .Prompt { return " → \"$label\" " }
+    if label.is_empty() { " → ${i.url} " } else { " → $label: ${i.url} " }
+}
+
+priv fn is_menu_mark(b: u8) -> bool { b == '@' || b == '/' || b == '#' || b == '$' || b == '!' }
+
+/// `s`, or its first `kept` characters and an ellipsis when it has more than `longest`.
+pub fn shortened(s: str, longest: u64, kept: u64) -> str {
+    let count: u64 = 0
+    let out = ""
+    for c in s.chars() {
+        if count < kept { std.text.push_char(mut out, c) }
+        count += 1
+    }
+    if count > longest { "${out.trim()}…" } else { s.clone() }
+}
+
+/// `s` with every run of spaces, line ends, control and invisible characters as one space.
+pub fn one_line(s: str) -> str {
+    let out = ""
+    let gap = false
+    for c in s.chars() {
+        if is_gap(c) {
+            gap = true
+            continue
+        }
+        if gap && !out.is_empty() { out.push(" ") }
+        gap = false
+        std.text.push_char(mut out, c)
+    }
+    out
+}
+
+priv fn is_gap(c: u32) -> bool {
+    c <= 0x20 || (c >= 0x7F && c <= 0xA0) || c == 0xAD || c == 0x61C || c == 0x1680 || c == 0x180E || (c >= 0x2000 && c <= 0x200F) ||
+        (c >= 0x2028 && c <= 0x202F) || (c >= 0x205F && c <= 0x206F) || c == 0x3000 || (c >= 0xE000 && c <= 0xF8FF) || c == 0xFEFF ||
+        (c >= 0xFFF0 && c <= 0xFFFB) || c >= 0xE0000
+}

@@ -1,5 +1,187 @@
 namespace cue.privacy
-pub fn is_private_window(label: str) -> bool { std.text.lower(label).contains("incognito") }
-pub fn host_is(host: str, name: str) -> bool { host == name }
-pub fn host_of(url: str) -> str { url.clone() }
-pub fn clean_url(url: str, s: cue.settings.Settings) -> Option<str> { .Some(url.clone()) }
+
+const HIDDEN: str = "[hidden]"
+const LONGEST_URL: u64 = 4096
+
+const KEYS: str = r"\bsk-[A-Za-z0-9_-]{12,}|\b[sr]k_(?:live|test)_[A-Za-z0-9]{8,}|\bgh[pousr]_[A-Za-z0-9]{12,}|\bgithub_pat_\w{12,}|\bxox[baprs]-[A-Za-z0-9-]{8,}|\bglpat-[\w-]{8,}|\bAIza[\w-]{12,}|\b(?:AKIA|ASIA)[A-Z0-9]{10,}|\bhf_[A-Za-z0-9]{12,}|\bnpm_[A-Za-z0-9]{12,}|\bwhsec_[A-Za-z0-9+/=]{8,}|\beyJ[A-Za-z0-9_-]{10,}[\w.-]*|\$2[aby]\$\d\d\$[./A-Za-z0-9]{12,}|\$argon2\w{1,2}\$\S{12,}"
+const KEY_BLOCK: str = r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|\z)"
+const LOGIN: str = r#"(?i)(\b[a-z][a-z0-9+.-]*://[^/\s:@'"]*:)[^/\s@'"]+(?=@)"#
+const LABEL: str = r#"(?i)((?:password|passwd|passphrase|passcode|mot de passe|mdp|pwd|secret|token|api[_ -]?key|cl[ée] api|access[_ -]?key|account[_ -]?key|private[_ -]?key|sharedaccesskey|credentials?|authorization|bearer|cookie|session[_ -]?id)\w*["']?\s*(?:[:=]|\b(?:is|est)\b\s*:?|(?<=bearer)\s)\s*["'`]?(?:(?:bearer|basic)\s+)?)[^\s"'`,;}]{4,}"#
+const ONE_TIME: str = r"(?i)(\b(?:code|otp|pin|2fa)\b[^\n\d]{0,30})\b\d{3}[ -]?\d{1,5}\b"
+const IBAN: str = r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?\b"
+const CARD: str = r"\b\d(?:[ -]?\d){12,18}\b"
+const PRIVATE_WINDOW: str = r"(?i)\b(?:incognito|inprivate|private browsing|private window|navigation priv[ée]e|fen[êe]tre priv[ée]e)\b"
+
+const SECRET_NAMES: [str; 23] = [
+    "token", "key", "apikey", "sig", "signature", "code", "password", "pwd", "pass", "secret", "session", "sessionid",
+    "sid", "auth", "authorization", "jwt", "ticket", "otp", "state", "nonce", "credential", "sv", "se",
+]
+const TRACKING_NAMES: [str; 5] = ["fbclid", "gclid", "mc_cid", "mc_eid", "igshid"]
+const RECOVERY: [str; 6] = ["resetpassword", "passwordreset", "forgotpassword", "accountrecovery", "motdepasseoublie", "checkout"]
+const RECOVERY_PAIRS: [(str, str); 5] = [
+    ("password", "reset"), ("password", "forgot"), ("password", "recover"), ("account", "recovery"), ("account", "recover"),
+]
+const MONEY: [str; 34] = [
+    "paypal.com", "revolut.com", "n26.com", "wise.com", "qonto.com", "stripe.com", "klarna.com", "americanexpress.com", "coinbase.com",
+    "chase.com", "wellsfargo.com", "hsbc.com", "hsbc.fr", "credit-agricole.fr", "bnpparibas", "bnpparibas.net", "societegenerale.fr",
+    "boursobank.com", "boursorama.com", "creditmutuel.fr", "cic.fr", "caisse-epargne.fr", "banquepopulaire.fr", "labanquepostale.fr", "lcl.fr",
+    "fortuneo.fr", "hellobank.fr", "monabanq.com", "impots.gouv.fr", "ameli.fr", "franceconnect.gouv.fr", "urssaf.fr", "pay.google.com", "wallet.google.com",
+]
+
+pub struct Rules {
+    priv keys: regex.PcreMatcher
+    priv key_block: regex.PcreMatcher
+    priv login: regex.PcreMatcher
+    priv label: regex.PcreMatcher
+    priv one_time: regex.PcreMatcher
+    priv iban: regex.PcreMatcher
+    priv card: regex.PcreMatcher
+    priv private_window: regex.PcreMatcher
+}
+
+/// Compiles the patterns. Make one and keep it.
+pub fn Rules.new() -> Rules fails { regex.Refused } {
+    Rules {
+        keys: regex.compile_pcre(KEYS)?,
+        key_block: regex.compile_pcre(KEY_BLOCK)?,
+        login: regex.compile_pcre(LOGIN)?,
+        label: regex.compile_pcre(LABEL)?,
+        one_time: regex.compile_pcre(ONE_TIME)?,
+        iban: regex.compile_pcre(IBAN)?,
+        card: regex.compile_pcre(CARD)?,
+        private_window: regex.compile_pcre(PRIVATE_WINDOW)?,
+    }
+}
+
+pub fn Rules.is_private_window(r: Rules, title: str) -> bool { r.private_window.is_match(title) }
+
+/// `text` with every secret replaced. A text that takes too long to search is hidden whole.
+pub fn Rules.scrub(r: Rules, text: str) -> str {
+    try {
+        let s = hide(r.key_block, text, { _ => true })?
+        s = hide(r.login, s, { _ => true })?
+        s = hide(r.keys, s, { _ => true })?
+        s = hide(r.label, s, { _ => true })?
+        s = hide(r.one_time, s, { _ => true })?
+        s = hide(r.iban, s, { _ => true })?
+        hide(r.card, s, { digits => is_card(digits) })?
+    } catch { regex.MatchLimitExceeded => HIDDEN.clone() }
+}
+
+/// Replaces each match that is a `secret`. The first group of the pattern, if any, stays.
+priv fn hide(m: regex.PcreMatcher, text: str, secret: [u8] -> bool) -> str fails { regex.MatchLimitExceeded } {
+    let bytes: [u8] = text
+    let scratch = m.scratch()
+    let out = std.bytes.Bytes.new()
+    let done: u64 = 0
+    while m.try_captures_at_scratch(bytes, done, mut scratch)? is .Some(found) {
+        let .Some(all) = found[0] else { break }
+        if all.hi == all.lo { break }
+        let shown = if found.len() > 1 && found[1] is .Some(label) { label.hi } else { all.lo }
+        if secret(bytes[all.lo..all.hi]) {
+            out.push_bytes(bytes[done..shown])
+            out.push_str(HIDDEN)
+        } else {
+            out.push_bytes(bytes[done..all.hi])
+        }
+        done = all.hi
+    }
+    if done == 0 { return text.clone() }
+    out.push_bytes(bytes[done..bytes.len()])
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn is_card(digits: [u8]) -> bool {
+    let sum: u64 = 0
+    let twice = false
+    for back in 1..=digits.len() {
+        let c = digits[digits.len() - back]
+        if !std.text.is_ascii_digit(c) { continue }
+        let d = (c - '0').to_u64() * (if twice { 2u64 } else { 1u64 })
+        sum += if d > 9 { d - 9 } else { d }
+        twice = !twice
+    }
+    sum % 10 == 0
+}
+
+pub fn host_is(host: str, domain: str) -> bool {
+    let at = std.text.lower(host)
+    let wanted = std.text.lower(domain)
+    at == wanted || at.ends_with(".$wanted")
+}
+
+/// The address without login, tracking and secrets, or `.None` when the page must not be kept.
+pub fn Rules.clean_url(r: Rules, raw: str, excluded: Vec<str>) -> Option<str> {
+    if raw.len() > LONGEST_URL || has_control(raw) { return .None }
+    let u = (try std.url.parse(raw.trim())).ok()?
+    if !(u.scheme == "http" || u.scheme == "https") || u.host.is_empty() { return .None }
+    for d in MONEY { if host_is(u.host, d) { return .None } }
+    for d in excluded { if host_is(u.host, d.trim()) { return .None } }
+    let fragment = u.fragment ?? ""
+    if is_recovery("${u.path}/#$fragment") { return .None }
+    let kept: Vec<str> = []
+    for part in (u.query ?? "").split("&") {
+        let name = unescaped(part[0..std.text.find(part, "=") ?? part.len()])
+        if !part.is_empty() && !is_secret_name(name) && !is_tracking(name) { kept.push(part.clone()) }
+    }
+    let clean = "${u.scheme}://${u.host}"
+    if u.port is .Some(port) { clean.push(":${port.to_u64()}") }
+    clean.push(u.path)
+    if !kept.is_empty() { clean.push("?${std.text.join(kept, "&")}") }
+    if fragment.starts_with("/") && !fragment.contains("=") { clean.push("#$fragment") }
+    if r.scrub(clean) == clean { .Some(clean) } else { .None }
+}
+
+priv fn has_control(s: str) -> bool {
+    for c in s.chars() { if c < 0x20 || (c >= 0x7F && c < 0xA0) { return true } }
+    false
+}
+
+priv fn is_recovery(route: str) -> bool {
+    let small = std.text.lower(unescaped(route)).replace("?", "/").replace("#", "/").replace(";", "/")
+    let parts = small.replace("-", "").replace("_", "").split("/").filter { p => !p.is_empty() }
+    for i in 0..parts.len() {
+        if i < 3 { for name in RECOVERY { if parts[i] == name { return true } } }
+        if i == 0 { continue }
+        for (first, second) in RECOVERY_PAIRS { if parts[i - 1] == first && parts[i] == second { return true } }
+    }
+    false
+}
+
+priv fn is_secret_name(name: str) -> bool {
+    let words = std.text.lower(name).replace("-", "_").split("_")
+    for wanted in SECRET_NAMES { if words[words.len() - 1] == wanted { return true } }
+    false
+}
+
+priv fn is_tracking(name: str) -> bool {
+    let small = std.text.lower(name)
+    if small.starts_with("utm_") && small.len() > 4 { return true }
+    for wanted in TRACKING_NAMES { if small == wanted { return true } }
+    false
+}
+
+/// Decodes `%XX` and leaves a broken escape as it is.
+priv fn unescaped(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == '%' && i + 2 < s.len() && hex(s.byte(i + 1), s.byte(i + 2)) is .Some(b) {
+            out.push_byte(b)
+            i += 3
+            continue
+        }
+        out.push_byte(s.byte(i))
+        i += 1
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn hex(high: u8, low: u8) -> Option<u8> { .Some(hex_digit(high)? * 16 + hex_digit(low)?) }
+
+priv fn hex_digit(b: u8) -> Option<u8> {
+    let c = std.text.ascii_lower(b)
+    if c >= '0' && c <= '9' { return .Some(c - '0') }
+    if c >= 'a' && c <= 'f' { return .Some(c - 'a' + 10) }
+    .None
+}
