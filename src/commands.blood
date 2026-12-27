@@ -16,7 +16,7 @@ pub fn is_known(args: Vec<str>) -> bool {
 }
 
 /// Runs one command on the memory in the folder `home` and returns the exit code.
-pub fn run(args: Vec<str>, home: str, key: [u8; 32]) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { std.sys.IoError } {
+pub fn run(args: Vec<str>, home: str, key: [u8; 32]) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
     if !is_known(args) {
         std.sys.Stdio.eprintln(USAGE)
         return 2
@@ -45,7 +45,7 @@ pub fn settings(home: str) -> cue.settings.Settings needs { std.sys.Fs } fails {
             std.sys.Fs.make_dir_all(home)?
             std.sys.Fs.write_atomic(path, std.bytes.of_str(cue.settings.default_text()).view_of())?
         }
-        cue.settings.parse_strict(std.text.from_utf8_lossy(std.sys.Fs.read(path)?))?
+        cue.settings.parse(std.text.from_utf8_lossy(std.sys.Fs.read(path)?))?
     } catch {
         std.sys.IoError { path, kind } => fail cue.settings.Error { why: "$path: $kind" },
         cue.settings.Error { why } => fail cue.settings.Error { why: "$path: $why" },

@@ -26,7 +26,8 @@ jobs:
       - run: blood pkg fetch
       - run: blood --db .db check
       - run: blood --db .db lint
-      - run: blood --db .db test --engine vm
+      - run: blood --db .db test --engine native --skip-tag search
+      - run: blood --db .db test --engine vm --tag search
   keys:
     runs-on: windows-2025
     timeout-minutes: 30

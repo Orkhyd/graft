@@ -1,0 +1,91 @@
+namespace cue.search
+
+/// 2026-12-26 at 15:00 in Paris.
+const NOW: cue.query.Now = cue.query.Now { ms: 1_798_293_600_000, offset_minutes: 60 }
+const YESTERDAY: i64 = 27
+
+priv fn page(title: str, url: str, text: str, hours: i64) -> cue.store.Item {
+    cue.store.Item { kind: .Web, app: "zen", title: title.clone(), url: url.clone(), text: text.clone(), at: NOW.ms - hours * cue.query.HOUR }
+}
+
+priv fn holding(items: [cue.store.Item]) -> cue.store.Store fails { cue.store.Error, regex.Refused } {
+    provide { std.sys.Fs.Empty } {
+        let s = cue.store.Store.open("/m", [1; 32], cue.privacy.Rules.new()?)?
+        let _ = s.add_all(items, cue.settings.Settings {}, NOW.ms)?
+        s
+    }
+}
+
+priv fn filled() -> cue.store.Store fails { cue.store.Error, regex.Refused } {
+    holding([
+        page("Ana on X: \"keyboard keys flying off\"", "https://x.com/ana/status/1", "The flying keys animation, made in Blender", YESTERDAY),
+        page("Flying lessons near you", "https://fly.example/lessons", "Learn flying", 1),
+        page("Écrire un moteur SQLite", "https://blog.example/sqlite", "Les pages et les index B-tree", 30),
+        page("flying keys tweet - Google Search", "https://www.google.com/search?q=flying+keys", "", YESTERDAY),
+        cue.store.Item { kind: .Prompt, app: "Claude Code", title: "shop", text: "refactor the retention job so it runs nightly", at: NOW.ms - 50 * cue.query.HOUR },
+    ])?
+}
+
+priv fn best(mut s: cue.store.Store, draft: str) -> str fails { cue.store.Error, regex.Refused } {
+    let .Some(hit) = offer(mut s, cue.query.Parser.new()?, draft, cue.settings.Settings {}, NOW)? else { return "nothing" }
+    if hit.item.url.is_empty() { hit.item.text.clone() } else { hit.item.url.clone() }
+}
+
+test "offers the tweet and not its lookalikes" {
+    let s = filled()?
+    assert best(mut s, "make it move like that tweet i saw yesterday about the flying keys")? == "https://x.com/ana/status/1"
+    assert best(mut s, "the page i saw yesterday about flying keys")? == "https://x.com/ana/status/1"
+    assert best(mut s, "utilise l'article que j'ai lu sur le moteur sqlite")? == "https://blog.example/sqlite"
+    assert best(mut s, "like that tweet i saw about quantum gardening")? == "nothing"
+    assert best(mut s, "like that tweet i saw about sqlite")? == "nothing"
+    assert best(mut s, "do it like that prompt i wrote about retention")?.contains("retention job")
+    cue.store.Store.close(move s)
+}
+
+test "a wrong day still finds it only when the words fit" {
+    let s = holding([page("Ana on X: keyboard keys flying off", "https://x.com/ana/status/1", "", 24 * 5)])?
+    assert best(mut s, "like that tweet i saw yesterday about flying keys")? == "https://x.com/ana/status/1"
+    assert best(mut s, "like that tweet i saw yesterday about flying gardens")? == "nothing"
+    cue.store.Store.close(move s)
+}
+
+test "a repo means its front page" {
+    let s = holding([
+        page("Forks · ana/flying-keys", "https://github.com/ana/flying-keys/forks", "", 1),
+        page("Issues · ana/flying-keys", "https://github.com/ana/flying-keys/issues", "", 1),
+        page("Stars · bob/flying-keys-lite", "https://github.com/bob/flying-keys-lite/stargazers", "", 2),
+        page("Search flying keys", "https://github.com/search/advanced", "", 3),
+        page("Keyboard docs", "https://docs.example/keyboard", "", 9),
+        page("Keyboard docs: install", "https://docs.example/keyboard/install", "", 1),
+    ])?
+    let hits = offers(mut s, cue.query.Parser.new()?, "like that repo i saw about flying keys", cue.settings.Settings {}, NOW)?
+    let urls: Vec<str> = []
+    for hit in hits { urls.push(hit.item.url.clone()) }
+    assert urls == ["https://github.com/ana/flying-keys", "https://github.com/bob/flying-keys-lite", "https://github.com/search/advanced"]
+    assert hits[0].item.title == "ana/flying-keys"
+    let front = page("GitHub - ana/flying-keys: Keys that fly", "https://github.com/ana/flying-keys", "", 20)
+    let _ = s.add_all([front], cue.settings.Settings {}, NOW.ms)?
+    let .Some(hit) = offer(mut s, cue.query.Parser.new()?, "like that repo i saw about flying keys", cue.settings.Settings {}, NOW)? else { return }
+    assert hit.item.title == "GitHub - ana/flying-keys: Keys that fly"
+    assert best(mut s, "that issue i saw about flying keys issues")?.contains("/issues")
+    assert best(mut s, "that site i saw about keyboard docs")? == "https://docs.example/keyboard"
+    assert best(mut s, "that page i saw about keyboard install")? == "https://docs.example/keyboard/install"
+    cue.store.Store.close(move s)
+}
+
+priv fn stored(kind: cue.store.Kind, title: str, url: str, text: str) -> cue.store.Stored {
+    cue.store.Stored { id: 1, kind, app: "zen", title: title.clone(), url: url.clone(), text: text.clone(), last_seen: 0 }
+}
+
+test "an insertion cannot send or open menus" {
+    assert insertion(stored(.Web, "@file\r\n/clear\u{2028}now \"x\"\u{7}", "https://a.com/", "")) == " → file clear now 'x': https://a.com/ "
+    assert insertion(stored(.Web, "", "https://a.com/", "")) == " → https://a.com/ "
+    assert insertion(stored(.Prompt, "shop", "", "do\nit \u{200B}now")) == " → \"do it now\" "
+    let long = insertion(stored(.Web, std.text.repeat("é", 200), "https://a.com/", ""))
+    assert long == " → ${std.text.repeat("é", 99)}…: https://a.com/ "
+}
+
+test "pages of search results are never offered" {
+    assert is_results_page("https://www.google.co.uk/search?q=a") && is_results_page("https://duckduckgo.com/?q=a") && is_results_page("http://bing.com/search?q=a")
+    assert !is_results_page("https://google.com/maps") && !is_results_page("https://docs.google.com/search")
+}

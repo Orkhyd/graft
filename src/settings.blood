@@ -21,10 +21,7 @@ pub struct Settings {
 
 pub struct Error { pub why: str }
 
-/// The defaults when `text` cannot be read. That also drops the user's exclusions: use `parse_strict` before anything is stored.
-pub fn parse(text: str) -> Settings { parse_strict(text) ?? Settings {} }
-
-pub fn parse_strict(text: str) -> Settings fails { Error } {
+pub fn parse(text: str) -> Settings fails { Error } {
     let v = object(text)?
     let usual = Settings {}
     Settings {

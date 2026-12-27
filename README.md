@@ -32,7 +32,7 @@ On right Ctrl only, the app's name and title, the text on the screen and your dr
 ## Build
 
     blood pkg lock
-    blood check && blood lint && blood test --engine vm
+    blood check && blood lint && blood test --engine native --skip-tag search && blood test --engine vm --tag search
     blood build cue.main -o cue.exe
 
 The build needs Clang, the Visual C++ tools and the Windows SDK. GitHub Actions has them: each push builds `cue.exe` there and presses the real keys in a chat window, in Edge and in the tray menu (`scripts/try-keys.ps1`). `cue draw <folder>` draws every look to files.

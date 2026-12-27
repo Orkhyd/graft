@@ -1,19 +1,26 @@
 namespace cue.sqlite
 
+const READER: u32 = 1
 const WRITER: u32 = 6
 
 /// A database in private memory. It is the C face of bsqlite, because only that one can hand out the whole image.
 pub struct Connection { priv db: u64, priv statements: Map<str, u64> }
+@derive(Copy)
 pub enum Param { Int(i64), Text(view str) }
 @derive(Copy)
 pub struct Row { priv statement: u64 }
 pub struct Error { pub code: i32, pub why: str }
 
 /// An empty `image` makes a new database.
-pub fn Connection.open(image: [u8]) -> Connection fails { Error } {
+pub fn Connection.open(image: [u8]) -> Connection fails { Error } { opened(image, WRITER)? }
+
+/// For a database of another program. Its schema may hold what the library can read but not write.
+pub fn Connection.open_to_read(image: [u8]) -> Connection fails { Error } { opened(image, READER)? }
+
+priv fn opened(image: [u8], access: u32) -> Connection fails { Error } {
     let db: u64 = 0
-    let code = provide { std.sys.Fs.Empty } { bsqlite.c_bs_open_image(image, WRITER, mut db) }
-    if code < 0 { fail Error { code, why: "The database cannot be read." } }
+    let code = provide { std.sys.Fs.Empty } { bsqlite.c_bs_open_image(image, access, mut db) }
+    if code < 0 { fail Error { code, why: "it does not open as a database, error $code" } }
     Connection { db, statements: Map.new() }
 }
 

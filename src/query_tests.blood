@@ -1,0 +1,79 @@
+namespace cue.query
+
+const MIDNIGHT: i64 = 1_798_239_600_000
+
+/// 2026-12-26 at 15:00 in Paris, a Saturday.
+priv fn afternoon() -> Now { Now { ms: MIDNIGHT + 15 * HOUR, offset_minutes: 60 } }
+
+priv fn at(day: i64, hour: i64) -> i64 { MIDNIGHT + (day - 26) * DAY + hour * HOUR }
+
+test "phrases that point back are found in both languages" {
+    let p = Parser.new()?
+    let cases: Vec<(str, Source, str)> = [
+        ("make it move like that tweet i saw yesterday about the flying keys", .Tweet, "flying key"),
+        ("fais comme le tweet que j'ai vu hier sur les touches volantes", .Tweet, "touche volante"),
+        ("Utilise l’article que j’ai lu la semaine dernière sur sqlite", .Any, "sqlite"),
+        ("reprends la vidéo de lundi sur blender", .Video, "blender"),
+        ("use the PR i opened 2 days ago about retention", .Code, "retention"),
+        ("I saw something about vector databases", .Any, "vector database"),
+    ]
+    for (draft, source, terms) in cases {
+        let .Some(q) = p.reference(draft, afternoon()) else {
+            assert draft == "found"
+            continue
+        }
+        assert q.source == source
+        assert std.text.join(q.terms, " ") == terms
+    }
+}
+
+test "other prompts stay silent" {
+    let p = Parser.new()?
+    for draft in [
+        "fix the failing test in the parser", "add a button to this page", "corrige la page de connexion", "rename the project",
+        "like that tweet i saw about keys → Flying keys: https://x.com/a ", "that thing", "",
+    ] { assert p.reference(draft, afternoon()) is .None }
+}
+
+test "times are ranges on the user's own clock" {
+    let p = Parser.new()?
+    let cases: Vec<(str, i64, i64)> = [
+        ("tweet hier", at(25, 10), at(26, 10)),
+        ("avant-hier", at(24, 10), at(25, 10)),
+        ("this morning", at(26, 9), at(25, 23)),
+        ("il y a 3 jours", at(23, 12), at(26, 12)),
+        ("lundi", at(21, 12), at(23, 12)),
+        ("saturday", at(19, 12), at(26, 12)),
+        ("last week", at(18, 12), at(22, 12)),
+        ("cette semaine", at(21, 1), at(20, 23)),
+        ("le mois dernier", at(-10, 12), at(2, 12)),
+        ("2 hours ago", at(26, 13), at(26, 15)),
+        ("il y a 2 semaines", at(12, 12), at(25, 12)),
+    ]
+    for (text, inside, outside) in cases {
+        let q = p.free(text, afternoon())
+        assert q.timed
+        assert q.from <= inside && inside < q.to
+        assert !(q.from <= outside && outside < q.to)
+    }
+    let hier = p.free("tweet hier", afternoon())
+    assert hier.from == at(25, 0)
+    assert hier.to == at(26, 4)
+}
+
+test "without a time everything counts" {
+    let q = Parser.new()?.free("article sqlite", afternoon())
+    assert !q.timed && q.from == 0 && q.to == at(26, 16)
+}
+
+test "accents and capitals are folded" {
+    assert fold("ÉCRIRE l’Œuvre à Ångström, Tiếng Việt, e\u{301}té ÿ") == "ecrire l'œuvre a angstrom, tieng viet, ete y"
+    assert stem("bus") == "bus" && stem("keys") == "key" && stem("glass") == "glass" && stem("animaux") == "animau"
+}
+
+test "only the end of a long draft counts" {
+    let p = Parser.new()?
+    let long = std.text.repeat("é ", 3000)
+    assert p.reference("that tweet i saw about keys. $long", afternoon()) is .None
+    assert p.reference("$long. that tweet i saw about keys", afternoon()) is .Some(_)
+}

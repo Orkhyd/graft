@@ -110,6 +110,7 @@ test "a key the app saw go down also comes up there" {
     }
 }
 
+@tag("search")
 test "no app is left with a key held down" (seed: u64, mut random: std.Tape) {
     let keys = [TAB, ESC, ENTER, A]
     let pressed = [false, false, false, false]

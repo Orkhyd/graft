@@ -1,0 +1,161 @@
+namespace cue.store
+
+const NOW: i64 = 1_798_293_600_000
+const KEY: [u8; 32] = [7; 32]
+
+priv fn ago(hours: i64) -> i64 { NOW - hours * cue.query.HOUR }
+
+priv fn page(title: str, url: str, text: str, hours: i64) -> Item {
+    Item { kind: .Web, app: "zen", title: title.clone(), url: url.clone(), text: text.clone(), at: ago(hours) }
+}
+
+priv fn filled() -> Store needs { std.sys.Fs } fails { Error, regex.Refused } {
+    let s = Store.open("/cue/memory.cue", KEY, cue.privacy.Rules.new()?)?
+    let _ = s.add_all([
+        page("Ana on X: \"keyboard keys flying off\"", "https://x.com/ana/status/1", "Made in Blender", 27),
+        page("Écrire un moteur SQLite", "https://blog.example/sqlite", "Les pages et les index B-tree", 30),
+        Item { kind: .Prompt, app: "Claude Code", title: "shop", text: "refactor the retention job", at: ago(50) },
+    ], cue.settings.Settings {}, NOW)?
+    s
+}
+
+test "the file is encrypted and opens again" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let s = filled()?
+        assert s.is_changed()
+        s.save()?
+        assert !s.is_changed() && !s.is_outdated()
+        Store.close(move s)
+        let bytes = std.text.from_utf8_lossy(std.sys.Fs.read("/cue/memory.cue")?)
+        assert !bytes.contains("SQLite format 3") && !bytes.contains("Blender")
+        assert std.sys.Fs.list("/cue")?.len() == 1
+        let again = Store.open("/cue/memory.cue", KEY, cue.privacy.Rules.new()?)?
+        assert again.count()? == 3
+        assert !again.is_changed()
+        assert again.frequency("ecrire")? == 1
+        Store.close(move again)
+    }
+}
+
+test "a wrong key or a damaged file is an error, and the file stays" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let s = filled()?
+        s.save()?
+        Store.close(move s)
+        let good = std.sys.Fs.read("/cue/memory.cue")?
+        assert (try Store.open("/cue/memory.cue", [8; 32], cue.privacy.Rules.new()?)) is .Err(.Unreadable(_))
+        assert std.sys.Fs.read("/cue/memory.cue")? == good
+        let bent = good.clone()
+        bent[good.len() / 2] ^= 1
+        for bad in [bent, good.slice(0, 1000), []] {
+            std.sys.Fs.write("/cue/memory.cue", bad)?
+            assert (try Store.open("/cue/memory.cue", KEY, cue.privacy.Rules.new()?)) is .Err(.Unreadable(_))
+        }
+    }
+}
+
+test "a store sees what another process saved" {
+    provide { std.sys.MemFs, std.sys.Random.Live } {
+        let s = filled()?
+        s.save()?
+        let other = Store.open("/cue/memory.cue", KEY, cue.privacy.Rules.new()?)?
+        other.clear(NOW)?
+        other.save()?
+        Store.close(move other)
+        assert s.is_outdated() && s.count()? == 3
+        s.reload()?
+        assert !s.is_outdated() && !s.is_changed()
+        assert s.count()? == 0 && s.mark("floor")? == NOW
+        Store.close(move s)
+    }
+}
+
+test "a revisit keeps the page text and the earlier day" {
+    provide { std.sys.MemFs } {
+        let s = filled()?
+        assert s.add_all([page("Ana on X", "https://x.com/ana/status/1?utm_source=a", "", 0)], cue.settings.Settings {}, NOW)? == 1
+        assert s.count()? == 3
+        let found = s.matching(["blender"], ago(28), ago(26), 10)?
+        assert found.rows.len() == 1
+        assert found.rows[0].item.title == "Ana on X" && found.rows[0].item.last_seen == NOW
+        assert s.frequency("keyboard")? == 0
+        Store.close(move s)
+    }
+}
+
+test "an older visit fills only what is missing" {
+    provide { std.sys.MemFs } {
+        let s = Store.open("/m", KEY, cue.privacy.Rules.new()?)?
+        let _ = s.add_all([page("", "https://a.com/", "body", 1), page("Old", "https://a.com/", "old body", 5)], cue.settings.Settings {}, NOW)?
+        let .Some(i) = s.get(1)? else { return }
+        assert i.title == "Old" && i.text == "body" && i.last_seen == ago(1)
+        Store.close(move s)
+    }
+}
+
+test "what is excluded is refused" {
+    provide { std.sys.MemFs } {
+        let own = cue.settings.Settings { excluded_hosts: ["a.com"], excluded_apps: ["Vault"] }
+        let s = Store.open("/m", KEY, cue.privacy.Rules.new()?)?
+        assert s.add_all([
+            page("x", "https://b.a.com/", "", 0),
+            Item { kind: .App, app: "Vault", title: "x", at: NOW },
+            page("old", "https://b.com/", "", 24 * 100),
+            page("x — Private Browsing", "https://b.com/", "", 0),
+            page(" ", "https://b.com/", "", 0),
+        ], own, NOW)? == 0
+        own.paused = true
+        assert s.add_all([page("x", "https://b.com/", "", 0)], own, NOW)? == 0
+        assert s.count()? == 0 && !s.is_changed()
+        Store.close(move s)
+    }
+}
+
+test "long texts are cut between letters and scrubbed first" {
+    provide { std.sys.MemFs } {
+        let s = Store.open("/m", KEY, cue.privacy.Rules.new()?)?
+        let _ = s.add_all([page(std.text.repeat("é", 400), "https://b.com/", "password: hunter22 ${std.text.repeat("é ", 5000)}", 0)], cue.settings.Settings {}, NOW)?
+        let .Some(i) = s.get(1)? else { return }
+        assert i.title == std.text.repeat("é", 300)
+        assert i.text.starts_with("password: [hidden] é") && std.text.count(i.text, "é") == 3991
+        Store.close(move s)
+    }
+}
+
+test "clear forgets all" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let s = filled()?
+        s.save()?
+        s.clear(NOW)?
+        assert s.is_changed()
+        assert s.count()? == 0 && s.frequency("flying")? == 0
+        assert s.mark("floor")? == NOW
+        Store.close(move s)
+    }
+}
+
+test "trim drops only what is past the retention" {
+    provide { std.sys.MemFs } {
+        let s = Store.open("/m", KEY, cue.privacy.Rules.new()?)?
+        let own = cue.settings.Settings {}
+        let _ = s.add_all([page("Old zebra", "https://a.com/old", "", 72), page("New zebra", "https://a.com/new", "", 1)], own, NOW)?
+        own.retention_days = 1
+        s.trim(own, NOW)?
+        assert s.count()? == 1 && s.frequency("zebra")? == 1
+        assert s.recent(0, NOW, 10)?[0].title == "New zebra"
+        Store.close(move s)
+    }
+}
+
+test "marks and counts" {
+    provide { std.sys.MemFs } {
+        let s = filled()?
+        assert s.mark("x")? == 0
+        s.set_mark("x", 5)?
+        s.set_mark("x", 6)?
+        assert s.mark("x")? == 6
+        assert s.count_kind(.Web)? == 2 && s.count_kind(.Prompt)? == 1 && s.count_kind(.App)? == 0
+        assert s.get(99)? is .None
+        Store.close(move s)
+    }
+}

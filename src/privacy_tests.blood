@@ -1,0 +1,71 @@
+namespace cue.privacy
+
+test "secrets are hidden" {
+    let r = Rules.new()?
+    let cases: Vec<(str, str)> = [
+        ("key sk-ant-abcdefghijklmnop123 end", "sk-ant"),
+        ("mot de passe : Tulipe88!", "Tulipe88"),
+        ("password is hunter2000", "hunter2000"),
+        ("Authorization: Bearer abc.def.ghi123", "abc.def"),
+        ("Bearer abc.def.ghi123", "abc.def"),
+        ("Server=x;Password=Zebra42x;", "Zebra42x"),
+        ("postgres://bob:s3cretpw@host/db", "s3cretpw"),
+        ("Votre code est 482 913", "913"),
+        ("card 4111 1111 1111 1111 ok", "1111"),
+        ("IBAN FR76 3000 6000 0112 3456 7890 189", "3456"),
+        ("AccountKey=abcd1234efgh5678==", "abcd1234"),
+        ("Clé API : zz99yy88", "zz99"),
+        ("ghp_abcdefghijklmnop", "ghp_"),
+        ("AKIAABCDEFGHIJKL", "AKIA"),
+        ("a -----BEGIN RSA PRIVATE KEY-----\nMIIabc\n", "MIIabc"),
+    ]
+    for (text, secret) in cases {
+        let shown = r.scrub(text)
+        assert !shown.contains(secret)
+        assert shown.contains(HIDDEN)
+    }
+}
+
+test "what is around a secret stays" {
+    let r = Rules.new()?
+    assert r.scrub("é password: hunter22, then sk-ant-abcdefghijklmnop and ok") == "é password: [hidden], then [hidden] and ok"
+    assert r.scrub("-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\nb") == "[hidden]\nb"
+    assert r.scrub("postgres://bob:s3cretpw@host/db") == "postgres://bob:[hidden]@host/db"
+}
+
+test "plain text stays" {
+    let r = Rules.new()?
+    for text in ["The flying keys animation, 2026-12-25 at 10:45", "Order 4111 1111 1111 1112 is not a card", "How tokenizers work in SQLite FTS5", ""] {
+        assert r.scrub(text) == text
+    }
+}
+
+test "addresses are cleaned or refused" {
+    let r = Rules.new()?
+    let excluded: Vec<str> = ["client.example "]
+    let cases: Vec<(str, str)> = [
+        ("https://a.com/p?utm_source=x&id=3&token=abc#part", "https://a.com/p?id=3"),
+        ("https://a.com/p?access_token=1&x-sig=2&monkey=3", "https://a.com/p?monkey=3"),
+        ("https://bob:pw@a.com/p", "https://a.com/p"),
+        ("http://a.com:8080", "http://a.com:8080/"),
+        ("https://a.com/#/inbox", "https://a.com/#/inbox"),
+        ("https://a.com/#/x=1", "https://a.com/"),
+        ("https://notpaypal.com/x", "https://notpaypal.com/x"),
+        ("https://a.com/one/two/three/checkout", "https://a.com/one/two/three/checkout"),
+    ]
+    for (raw, clean) in cases { assert r.clean_url(raw, excluded) == .Some(clean.clone()) }
+    for raw in [
+        "https://a.com/reset-password/abc", "https://a.com/password/reset", "https://a.com/app#/account/recovery", "https://a.com/%72eset-password",
+        "https://a.com/checkout", "https://www.paypal.com/activity", "https://x.client.example/a", "file:///C:/a.txt", "about:blank", "", "https://a.com/\u{85}x",
+        "https://a.com/sk-ant-abcdefghijklmnop123",
+    ] { assert r.clean_url(raw, excluded) is .None }
+    assert r.clean_url("https://a.com/${std.text.repeat("x", 4096)}", excluded) is .None
+}
+
+test "private windows are known by their title" {
+    let r = Rules.new()?
+    for title in ["Page — Navigation privée de Zen", "Page - Google Chrome (Incognito)", "Page — Mozilla Firefox Private Browsing", "x — Fenêtre privée"] {
+        assert r.is_private_window(title)
+    }
+    assert !r.is_private_window("Private lessons")
+}

@@ -94,7 +94,7 @@ pub fn Store.save(mut s: Store) needs { std.sys.Fs, std.sys.Random } fails { Err
         let folder = std.path.parent(s.path) ?? ""
         if !folder.is_empty() { std.sys.Fs.make_dir_all(folder)? }
         std.sys.Fs.write_durable(s.path, out.view_of(), .Ordered)?
-    } catch { std.sys.IoError { path, kind } => fail Error.File { path, kind } }
+    } catch { std.sys.IoError { path: at, kind } => fail Error.File { path: at, kind } }
     s.nonce = nonce
     s.saved = writes
 }
@@ -110,7 +110,7 @@ priv fn opened(image: Vec<u8>) -> cue.sqlite.Connection fails { Error } {
 priv fn read(path: str, key: [u8; 32]) -> (Vec<u8>, Vec<u8>) needs { std.sys.Fs } fails { Error } {
     let file = try { std.sys.Fs.read(path)? } catch {
         std.sys.IoError { kind: .NotFound, .. } => return ([], []),
-        std.sys.IoError { path, kind } => fail Error.File { path, kind },
+        std.sys.IoError { path: at, kind } => fail Error.File { path: at, kind },
     }
     if file.len() < NONCE_END + 16 || !file.view_of()[0..HEADER.len()].eq(HEADER) { fail Error.Unreadable(path.clone()) }
     let nonce = file.slice(HEADER.len(), NONCE_END)

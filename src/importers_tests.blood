@@ -1,0 +1,115 @@
+namespace cue.importers
+
+const SEEN: i64 = 1_798_286_400_000
+const NOW: i64 = 1_798_293_600_000
+
+priv fn read(source: Source, since: i64) -> Vec<cue.store.Item> needs { std.sys.Fs } fails { Error } {
+    let r = open(source, since)?
+    let out = more(mut r)?
+    assert more(mut r)?.is_empty()
+    close(mut r)
+    out
+}
+
+priv fn database(script: str) -> Vec<u8> fails { cue.sqlite.Error } {
+    let db = cue.sqlite.Connection.open([])?
+    db.script(script)?
+    let image = db.image()?
+    cue.sqlite.Connection.close(move db)
+    image
+}
+
+priv fn chrome() -> Vec<u8> fails { cue.sqlite.Error } {
+    database("CREATE TABLE urls(id,url,title); CREATE TABLE visits(url,visit_time); INSERT INTO urls VALUES(1,'https://a.com/','A'); INSERT INTO visits VALUES(1,${(SEEN + EPOCH_1601_MS) * 1000 + 7})")?
+}
+
+priv fn zen() -> Vec<u8> fails { cue.sqlite.Error } {
+    database("CREATE TABLE moz_places(id,url,title,description); CREATE TABLE moz_historyvisits(place_id,visit_date,visit_type);
+        INSERT INTO moz_places VALUES(1,'https://b.com/','B',NULL); INSERT INTO moz_places VALUES(2,'https://b.com/frame',NULL,'text');
+        INSERT INTO moz_historyvisits VALUES(1,${SEEN * 1000 + 7},1); INSERT INTO moz_historyvisits VALUES(2,${SEEN * 1000 + 7},8)")?
+}
+
+test "reads both families of browsers, once" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/History", chrome()?)?
+        std.sys.Fs.write("/places.sqlite", zen()?)?
+        let a = Source { app: "chrome", format: .Chromium, path: "/History" }
+        let b = Source { app: "zen", format: .Firefox, path: "/places.sqlite" }
+        let first = read(a, 0)?
+        assert first.len() == 1 && first[0].at == SEEN && first[0].url == "https://a.com/" && first[0].title == "A"
+        assert read(a, SEEN)?.is_empty()
+        let second = read(b, 0)?
+        assert second.len() == 1 && second[0].at == SEEN && second[0].text == ""
+        assert read(b, SEEN)?.is_empty()
+    }
+}
+
+test "a file that is no history is an error" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/History", std.bytes.of_str("not a database at all, but long enough to be read as one"))?
+        assert (try read(Source { app: "chrome", format: .Chromium, path: "/History" }, 0)).is_err()
+        assert (try read(Source { app: "chrome", format: .Chromium, path: "/None" }, 0)).is_err()
+    }
+}
+
+test "a half written prompt line is skipped" {
+    provide { std.sys.MemFs } {
+        let lines = "{\"display\":\"first\",\"timestamp\":10,\"project\":\"C:\\\\code\\\\shop\\\\\"}\r\n[1,2]\n{\"display\":\"/clear\",\"timestamp\":15}\n{\"text\":\"last\",\"ts\":20}\n{\"display\":\"cut off he"
+        std.sys.Fs.write("/history.jsonl", std.bytes.of_str(lines))?
+        let found = read(Source { app: "Claude Code", format: .Prompts, path: "/history.jsonl" }, 0)?
+        assert found.len() == 2
+        assert found[0].text == "first" && found[0].title == "shop" && found[0].at == 10
+        assert found[1].text == "last" && found[1].at == 20_000
+    }
+}
+
+test "the folders come from the environment, each once" {
+    let env = std.sys.EnvMap.from([("LOCALAPPDATA", "C:/L"), ("APPDATA", "C:/R"), ("USERPROFILE", "C:/U"), ("CLAUDE_CONFIG_DIR", "c:/u/.CLAUDE")])?
+    provide { std.sys.Env.Fixed(move env), std.sys.MemFs } {
+        for path in ["C:/L/Microsoft/Edge/User Data/Default/History", "C:/R/zen/Profiles/x.default/places.sqlite", "C:/U/.claude/history.jsonl", "c:/u/.CLAUDE/history.jsonl", "C:/U/.codex/history.jsonl"] {
+            std.sys.Fs.make_dir_all(std.path.parent(path)?)?
+            std.sys.Fs.write(path, [])?
+        }
+        let found: Vec<str> = []
+        for s in sources(cue.settings.Settings {}) { found.push(s.app.clone()) }
+        assert found == ["msedge", "zen", "Claude Code", "Codex"]
+        assert sources(cue.settings.Settings { import_browser_history: false }).len() == 2
+    }
+}
+
+priv fn importing(app: str, format: Format, path: str) -> Import {
+    Import { report: [], sources: [Source { app: app.clone(), format, path: path.clone() }], at: 0, reading: .None }
+}
+
+test "an import goes in steps and remembers where it stopped" {
+    provide { std.sys.MemFs } {
+        let lines = ""
+        for i in 0..1200u64 { lines.push("{\"display\":\"prompt number $i\",\"timestamp\":${SEEN + i.to_i64()}}\n") }
+        std.sys.Fs.write("/history.jsonl", std.bytes.of_str(lines))?
+        let own = cue.settings.Settings {}
+        let store = cue.store.Store.open("/m", [1; 32], cue.privacy.Rules.new()?)?
+        let first = importing("Codex", .Prompts, "/history.jsonl")
+        let steps: u64 = 1
+        while first.step(mut store, own, NOW)? { steps += 1 }
+        assert steps == 15
+        assert first.report == ["Codex: 1200 new, 1200 kept"]
+        assert store.count()? == 1200
+        assert store.mark("Codex|/history.jsonl")? == SEEN + 1199
+        let second = importing("Codex", .Prompts, "/history.jsonl")
+        while second.step(mut store, own, NOW)? {}
+        assert second.report == ["Codex: 0 new, 0 kept"]
+        cue.store.Store.close(move store)
+    }
+}
+
+test "what was forgotten does not come back" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/History", chrome()?)?
+        let store = cue.store.Store.open("/m", [1; 32], cue.privacy.Rules.new()?)?
+        store.clear(NOW)?
+        let import = importing("chrome", .Chromium, "/History")
+        while import.step(mut store, cue.settings.Settings {}, NOW)? {}
+        assert store.count()? == 0
+        cue.store.Store.close(move store)
+    }
+}

@@ -1,0 +1,91 @@
+namespace cue.history
+
+const PAGE: u64 = 4096
+
+priv fn image_of(script: str) -> Vec<u8> fails { cue.sqlite.Error } {
+    let db = cue.sqlite.Connection.open([])?
+    db.script(script)?
+    let image = db.image()?
+    cue.sqlite.Connection.close(move db)
+    image
+}
+
+priv fn count_in(image: Vec<u8>) -> i64 fails { cue.sqlite.Error } {
+    let db = cue.sqlite.Connection.open(image)?
+    let n = db.number("SELECT count(*) FROM t", [])? ?? -1
+    cue.sqlite.Connection.close(move db)
+    n
+}
+
+priv fn put(mut out: Vec<u8>, n: u32) { for i in 0..4u32 { out.push((n >> (24 - 8 * i) & 0xff).to_u8()) } }
+
+priv fn joined(a: [u8], b: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(a)
+    out.push_bytes(b)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// A log that turns the database into `image`, in one commit that says it has `pages` pages.
+priv fn log_of(image: Vec<u8>, pages: u32) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for n in [LOG_MAGIC, 3_007_000, PAGE.to_u32(), 0, 11, 22] { put(mut out, n) }
+    let sum = summed(out, (0, 0), false)
+    put(mut out, sum.0)
+    put(mut out, sum.1)
+    let count = image.len() / PAGE
+    for i in 0..count {
+        let head: Vec<u8> = []
+        put(mut head, i.to_u32() + 1)
+        put(mut head, if i + 1 == count { pages } else { 0 })
+        let page = image.slice(i * PAGE, (i + 1) * PAGE)
+        sum = summed(page, summed(head, sum, false), false)
+        for n in [11u32, 22, sum.0, sum.1] { put(mut head, n) }
+        out.append_move(move head)
+        out.append_move(move page)
+    }
+    out
+}
+
+const ONE: str = "CREATE TABLE t(a); INSERT INTO t VALUES(1);"
+const THREE: str = "CREATE TABLE t(a); INSERT INTO t VALUES(1); INSERT INTO t VALUES(2); INSERT INTO t VALUES(3);"
+
+test "the checksum is the one of SQLite" {
+    let real: [u8; 32] = b"\x37\x7f\x06\x82\x00\x2d\xe2\x18\x00\x00\x02\x00\x00\x00\x00\x00\x5f\x99\x4d\x89\xa8\x93\x5e\xe8\x5e\x18\x9c\x72\xfe\x51\x07\xbf"
+    assert summed(real[0..24], (0, 0), word(real, 0) != LOG_MAGIC) == (word(real, 24), word(real, 28))
+}
+
+test "the log counts, also when the file was grown in chunks" {
+    let old = image_of(ONE)?
+    let new = image_of(THREE)?
+    assert count_in(with_log(old.clone(), []))? == 1
+    assert count_in(with_log(old.clone(), log_of(new, (new.len() / PAGE).to_u32())))? == 3
+    let grown = joined(old, Vec.filled<u8>(9 * PAGE, 0))
+    let pages = (grown.len() / PAGE).to_u32()
+    assert count_in(with_log(grown.clone(), log_of(new, pages)))? == 3
+    assert count_in(with_log(grown, []))? == 1
+}
+
+test "a half written log counts up to its last whole commit" {
+    let old = image_of(ONE)?
+    let log = log_of(image_of(THREE)?, 2)
+    assert count_in(with_log(old.clone(), log.slice(0, log.len() - 1)))? == 1
+    assert count_in(with_log(old.clone(), log.slice(0, 20)))? == 1
+    let bent = log.clone()
+    bent[log.len() - 5] ^= 1
+    assert count_in(with_log(old.clone(), bent))? == 1
+    let longer = joined(log, log.slice(LOG_HEADER, log.len()))
+    assert count_in(with_log(old, longer))? == 3
+}
+
+test "the pair is read from the files, and a missing file is an error" {
+    let old = image_of(ONE)?
+    let log = log_of(image_of(THREE)?, 2)
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/h", old)?
+        assert count_in(image("/h")?)? == 1
+        std.sys.Fs.write("/h-wal", log)?
+        assert count_in(image("/h")?)? == 3
+        assert (try image("/none")).is_err()
+    }
+}

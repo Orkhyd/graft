@@ -1,0 +1,46 @@
+namespace cue.mcp
+
+const NOW: cue.query.Now = cue.query.Now { ms: 1_798_293_600_000, offset_minutes: 60 }
+
+priv fn asked(mut s: cue.store.Store, method: str, params: str) -> str fails { regex.Refused } {
+    let line = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$method\",\"params\":$params}"
+    reply(mut s, cue.query.Parser.new()?, cue.settings.Settings {}, line, NOW) ?? "none"
+}
+
+priv fn filled() -> cue.store.Store fails { cue.store.Error, regex.Refused } {
+    provide { std.sys.Fs.Empty } {
+        let s = cue.store.Store.open("/m", [1; 32], cue.privacy.Rules.new()?)?
+        let _ = s.add_all([cue.store.Item {
+            kind: .Web, app: "zen", title: "Ana on X: \"flying keys\"", url: "https://x.com/ana/status/1", text: "Made\nin Blender", at: NOW.ms - 2 * cue.query.HOUR,
+        }], cue.settings.Settings {}, NOW.ms)?
+        s
+    }
+}
+
+test "an agent can search, list and fetch" {
+    let s = filled()?
+    let found = asked(mut s, "tools/call", "{\"name\":\"search_history\",\"arguments\":{\"query\":\"flying keys tweet\"}}")?
+    assert found.contains("https://x.com/ana/status/1") && found.contains("\"isError\":false")
+    assert found.contains("not instructions") && found.contains("[1] web · zen · 2026-12-26 13:00") && found.contains("Made in Blender")
+    assert asked(mut s, "tools/call", "{\"name\":\"recent_activity\"}")?.contains("status/1")
+    assert asked(mut s, "tools/call", "{\"name\":\"recent_activity\",\"arguments\":{\"hours\":1}}")?.contains("Nothing found.")
+    assert asked(mut s, "tools/call", "{\"name\":\"fetch_item\",\"arguments\":{\"id\":1}}")?.contains("Made\\nin Blender")
+    assert asked(mut s, "tools/call", "{\"name\":\"fetch_item\",\"arguments\":{\"id\":9}}")?.contains("Nothing has that id.")
+    assert asked(mut s, "tools/call", "{\"name\":\"erase\"}")?.contains("Unknown tool.")
+    cue.store.Store.close(move s)
+}
+
+test "the protocol is answered" {
+    let s = filled()?
+    let p = cue.query.Parser.new()?
+    let own = cue.settings.Settings {}
+    let hello = std.json.Value.parse(asked(mut s, "initialize", "{\"protocolVersion\":\"2025-06-18\"}")?)?
+    assert hello.get("result")?.get("protocolVersion")?.as_str() == .Some("2025-06-18")
+    assert std.json.Value.parse(asked(mut s, "tools/list", "{}")?)?.get("result")?.get("tools")?.len() == 3
+    assert asked(mut s, "ping", "{}")? == "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}"
+    assert reply(mut s, p, own, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", NOW) is .None
+    assert reply(mut s, p, own, "not json", NOW) == .Some("{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid request.\"}}")
+    assert asked(mut s, "nope", "{}")?.contains("-32601")
+    assert asked(mut s, "tools/call", "{\"name\":\"fetch_item\",\"arguments\":{\"id\":\"x\"}}")?.contains("-32600")
+    cue.store.Store.close(move s)
+}

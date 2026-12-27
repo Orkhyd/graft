@@ -12,7 +12,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         std.sys.Stdio.write_out("$done\n")?
         return 0
     }
-    if !word.is_empty() { return provide { std.Unsafe, std.sys.Host, cue.vault.Protection, cue.win.User, cue.com.Ole } { commanded(std.os.args())? } }
+    if !word.is_empty() { return provide { std.Unsafe, std.sys.Host, cue.vault.Protection, cue.win.User, cue.com.Ole } { commanded(std.os.args()) } }
     provide { std.Unsafe, std.sys.Host, cue.win.User, cue.win.Gdi, cue.win.Kernel, cue.canvas.Direct, cue.view.Displays, cue.com.Ole, cue.tray.Shell, cue.app.Windows, cue.keyboard.Callbacks, cue.worker.Threads } {
         if cue.app.run() is .Some(why) { cue.tray.warn(why) }
     }
@@ -20,9 +20,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
 }
 
 /// Runs a command on the memory. While Cue runs, only Cue itself changes it.
-priv fn commanded(args: Vec<str>) -> u8 needs { std.Unsafe, cue.vault.Protection, cue.win.User, cue.com.Ole, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn commanded(args: Vec<str>) -> u8 needs { std.Unsafe, cue.vault.Protection, cue.win.User, cue.com.Ole, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
     let home = cue.worker.home()
-    if !cue.commands.is_known(args) { return cue.commands.run(args, home, [0; 32])? }
+    if !cue.commands.is_known(args) { return cue.commands.run(args, home, [0; 32]) }
     if (args[0] == "import" || args[0] == "clear") && cue.keyboard.shared_at() != 0 {
         std.sys.Stdio.eprintln("Cue is running, and does this itself. Use its tray menu, or exit it first.")
         return 1
@@ -33,7 +33,7 @@ priv fn commanded(args: Vec<str>) -> u8 needs { std.Unsafe, cue.vault.Protection
             return 1
         }
     }
-    cue.commands.run(args, home, key)?
+    cue.commands.run(args, home, key)
 }
 
 /// What Cue can see of the text box in front: sizes and fonts only, never its text.

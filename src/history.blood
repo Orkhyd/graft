@@ -1,0 +1,105 @@
+namespace cue.history
+
+const MOST_READS: u64 = 3
+const DATABASE_HEADER: u64 = 100
+const LOG_HEADER: u64 = 32
+const FRAME_HEADER: u64 = 24
+const LOG_MAGIC: u32 = 0x377f_0682
+
+/// The SQLite database at `path` with its write-ahead log applied, as an image that opens on its own. The browser may be writing to it: a
+/// checkpoint between the two reads moves pages from the log to the file, so the file has to be the same before and after the log is read.
+/// The library's own log reader is not used, because it refuses the files that Firefox grows in chunks.
+pub fn image(path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.read(path)?
+    for _ in 0..MOST_READS {
+        let log = log_beside(path)?
+        if log.is_empty() { return with_log(move file, log) }
+        let again = std.sys.Fs.read(path)?
+        if again.view_of().eq(file.view_of()) { return with_log(move file, log) }
+        file = again
+    }
+    fail std.sys.IoError { path: path.clone(), kind: .WouldBlock }
+}
+
+priv fn log_beside(path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { std.sys.Fs.read("$path-wal")? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => [],
+        e => fail e,
+    }
+}
+
+/// Applies the frames of `log` up to its last whole commit, as SQLite does. What was cut off or is left from an older log is ignored.
+/// Page 1 says how many pages are in use, which can be fewer than the file and the commit have: Firefox grows its file in chunks.
+priv fn with_log(move file: Vec<u8>, log: [u8]) -> Vec<u8> {
+    if file.len() < DATABASE_HEADER { return file }
+    let written = word(file, 16) >> 16
+    let size: u64 = if written == 1 { 65_536 } else { written.to_u64() }
+    if size < 512 { return file }
+    let (frames, pages) = committed(log, size)
+    let count = if frames == 0 { file.len() / size } else { pages }
+    let out = Vec.filled<u8>(count * size, 0)
+    let _ = std.slice.copy_bytes(mut out, file)
+    for i in 0..frames {
+        let at = LOG_HEADER + i * (FRAME_HEADER + size)
+        let page = word(log, at).to_u64()
+        if page == 0 || page > count { continue }
+        let _ = std.slice.copy_bytes(mut out[(page - 1) * size..page * size], log[at + FRAME_HEADER..at + FRAME_HEADER + size])
+    }
+    let used = if word(out, 24) == word(out, 92) { word(out, 28).to_u64() } else { 0 }
+    if used == 0 || used > count { used = count }
+    stand_alone(mut out, used.to_u32())
+    out.truncate(used * size)
+    out
+}
+
+/// Marks the image as one without a log, with the right number of pages.
+priv fn stand_alone(mut file: Vec<u8>, pages: u32) {
+    file[18] = 1
+    file[19] = 1
+    for i in 0..4u64 {
+        file[28 + i] = (pages >> (24 - 8 * i).to_u32() & 0xff).to_u8()
+        file[92 + i] = file[24 + i]
+    }
+}
+
+/// How many frames of `log` count, and how many pages the database has after them.
+priv fn committed(log: [u8], size: u64) -> (u64, u64) {
+    if log.len() < LOG_HEADER || word(log, 0) & 0xffff_fffe != LOG_MAGIC || word(log, 8).to_u64() != size { return (0, 0) }
+    let big = word(log, 0) != LOG_MAGIC
+    let sum = summed(log[0..24], (0, 0), big)
+    if sum != (word(log, 24), word(log, 28)) { return (0, 0) }
+    let last: u64 = 0
+    let pages: u64 = 0
+    let n: u64 = 0
+    let at = LOG_HEADER
+    while at + FRAME_HEADER + size <= log.len() {
+        if word(log, at + 8) != word(log, 16) || word(log, at + 12) != word(log, 20) { break }
+        sum = summed(log[at + FRAME_HEADER..at + FRAME_HEADER + size], summed(log[at..at + 8], sum, big), big)
+        if sum != (word(log, at + 16), word(log, at + 20)) { break }
+        n += 1
+        if word(log, at + 4) != 0 {
+            last = n
+            pages = word(log, at + 4).to_u64()
+        }
+        at += FRAME_HEADER + size
+    }
+    (last, pages)
+}
+
+/// SQLite's running checksum over pairs of words, which are big-endian when `big`.
+priv fn summed(bytes: [u8], from: (u32, u32), big: bool) -> (u32, u32) {
+    let (a, b) = from
+    let at: u64 = 0
+    while at < bytes.len() {
+        let pair = std.bytes.load_u64_le(bytes, at)
+        if big { pair = pair.swap_bytes().rotate_left(32) }
+        a = a.wrapping_add((pair & 0xffff_ffff).to_u32()).wrapping_add(b)
+        b = b.wrapping_add((pair >> 32).to_u32()).wrapping_add(a)
+        at += 8
+    }
+    (a, b)
+}
+
+priv fn word(bytes: [u8], at: u64) -> u32 {
+    bytes[at].to_u32() << 24 | bytes[at + 1].to_u32() << 16 | bytes[at + 2].to_u32() << 8 | bytes[at + 3].to_u32()
+}

@@ -1,0 +1,46 @@
+namespace cue.settings
+
+test "the defaults survive a round trip" {
+    let s = parse(default_text())?
+    let usual = Settings {}
+    assert !s.paused && s.replies && s.import_agent_prompts
+    assert s.retention_days == 90
+    assert s.suggestion_size == 1.0
+    assert s.claude_config_dir == ""
+    assert s.chat_apps == usual.chat_apps
+    assert s.excluded_apps == usual.excluded_apps
+}
+
+test "names in any case, comments, trailing commas and unknown fields are fine" {
+    let s = parse("{ // mine\n \"retentiondays\": 7, \"New\": {\"a\": [1,]}, /* , */ \"ExcludedHosts\": [\"a.com\", \"//b\",],\n}")?
+    assert s.retention_days == 7
+    assert s.excluded_hosts == ["a.com", "//b"]
+    assert s.replies
+}
+
+test "broken settings are an error, never the defaults" {
+    let broken = "{ \"ExcludedHosts\": [\"client.example\"] "
+    assert (try parse(broken)).is_err()
+    assert (try parse("{\"ExcludedHosts\": \"client.example\"}")).is_err()
+    assert (try parse("[]")).is_err()
+}
+
+test "pausing changes nothing else" {
+    let text = "{\"RetentionDays\": 12, \"PAUSED\": false, \"Mine\": {\"x\": 1.50}, \"ExcludedHosts\": [\"é.fr\"]}"
+    let paused = with_paused(text, true)
+    let s = parse(paused)?
+    assert s.paused
+    assert s.retention_days == 12
+    assert s.excluded_hosts == ["é.fr"]
+    assert paused.contains("1.50") && paused.contains("Mine")
+    assert !parse(with_paused(paused, false))?.paused
+    assert parse(with_paused("{}", true))?.paused
+    assert with_paused("{ broken", true) == "{ broken"
+}
+
+test "a name also fits an app that adds a word" {
+    let list: Vec<str> = ["Claude", "ms-teams"]
+    assert named(list, "claude")
+    assert named(list, "Claude Nightly")
+    assert !named(list, "Claudette")
+}
