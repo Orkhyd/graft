@@ -244,6 +244,13 @@ priv fn setup() -> Setup needs { std.sys.Env, std.sys.Fs } {
     Setup { config, folder: "$home\\empty" }
 }
 
+/// Asks Claude about a draft given on the command line, to test the account without the keyboard.
+pub fn tried(draft: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let settings = setup()
+    let question = cue.ask.Question { app: "Discord", agent: false, screen: "", draft: draft.clone(), unwanted: [] }
+    try { cue.ask.claude(question, settings.config, settings.folder, { => false })? } catch { cue.ask.Error { why } => why }
+}
+
 priv fn serve(window: u64) needs { cue.win.User, cue.win.Kernel, cue.com.Ole, cue.screen.Desktop, std.sys.Process, std.sys.Env, std.sys.Fs, std.Unsafe } {
     let message = cue.com.Ole.alloc(48)
     let automation = cue.screen.automation()
