@@ -4,7 +4,7 @@ permissions: { contents: read }
 env:
   BLOOD: 0.0.24
 jobs:
-  windows:
+  rules:
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
@@ -24,6 +24,23 @@ jobs:
       - run: blood check
       - run: blood lint
       - run: blood test --engine vm
+  keys:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Get Blood
+        shell: pwsh
+        run: |
+          $f = "blood-$env:BLOOD-windows-x86_64.zip"
+          $u = "https://github.com/anomalyco/blood/releases/download/v$env:BLOOD"
+          curl.exe -sSfLO "$u/$f"; curl.exe -sSfLO "$u/SHA256SUMS.txt"
+          $want = ((Select-String -Path SHA256SUMS.txt -SimpleMatch $f).Line -split '\s+')[0]
+          if (-not $want -or (Get-FileHash $f -Algorithm SHA256).Hash -ne $want) { throw 'checksum mismatch' }
+          Expand-Archive $f "$env:RUNNER_TEMP\blood"
+          $exe = Get-ChildItem "$env:RUNNER_TEMP\blood" -Recurse -Filter blood.exe | Select-Object -First 1
+          $exe.DirectoryName | Out-File $env:GITHUB_PATH -Append -Encoding utf8
+          "$env:ProgramFiles\LLVM\bin" | Out-File $env:GITHUB_PATH -Append -Encoding utf8
       - run: blood build cue.main -o cue.exe
       - run: .\cue.exe read | Out-Host
       - name: Press the real keys

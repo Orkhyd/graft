@@ -14,11 +14,10 @@ test "plain words stay" {
     assert scrubbed("the task-list is 12 items long, see https://a.b/c") == "the task-list is 12 items long, see https://a.b/c"
 }
 
-test "Claude gets the end of a long screen, cut between letters" {
-    let long = std.text.repeat("é", 7000)
-    let asked = prompt(Question { app: "T3 Code", agent: true, screen: "$long end", draft: "fix", unwanted: ["it"] })
-    assert asked.contains(" end\n</screen>")
-    assert asked.len() < 12_600
+test "Claude gets the window, the screen, the draft and what was refused" {
+    let asked = prompt(Question { app: "T3 Code", title: "token: abcdef123", agent: true, screen: "the end", draft: "fix", unwanted: ["it"] })
+    assert asked.starts_with("App: T3 Code\nWindow: token: [hidden]\n")
+    assert asked.contains("the end\n</screen>")
     assert asked.contains("<draft>fix</draft>")
     assert asked.contains("<unwanted>it</unwanted>")
 }

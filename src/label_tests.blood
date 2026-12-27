@@ -1,0 +1,10 @@
+namespace cue.label
+
+const SCREEN: cue.win.Rect = cue.win.Rect { left: 0, top: 0, right: 1000, bottom: 800 }
+
+test "the label stays on the screen and off the text box" {
+    assert placed(cue.win.Rect { left: 100, top: 500, right: 600, bottom: 560 }, SCREEN, 300, 40, 8) == (100, 492)
+    assert placed(cue.win.Rect { left: 900, top: 500, right: 990, bottom: 560 }, SCREEN, 300, 40, 8) == (700, 492)
+    assert placed(cue.win.Rect { left: 100, top: 10, right: 600, bottom: 60 }, SCREEN, 300, 40, 8) == (100, 108)
+    assert placed(cue.win.Rect { left: -50, top: 0, right: 600, bottom: 800 }, SCREEN, 300, 40, 8) == (0, 800)
+}

@@ -1,0 +1,9 @@
+namespace cue.letters
+
+test "an unknown font gets one of its kind" {
+    assert families("Inter Variable") == ["Inter Variable", "Inter", "Segoe UI Variable Text", "Segoe UI"]
+    assert families("'JetBrains Mono'") == ["JetBrains Mono", "Cascadia Mono", "Consolas"]
+    assert families("ui-serif")[1] == "Georgia"
+    assert families("ui-sans-serif")[1] == "Segoe UI Variable Text"
+    assert families("") == ["Segoe UI Variable Text", "Segoe UI"]
+}

@@ -1,0 +1,11 @@
+namespace cue.worker
+
+test "a conversation keeps its end and a page its start, cut between letters" {
+    let long = std.text.repeat("é", 7001)
+    let end = part_of("start $long end", true)
+    assert end.ends_with("é end")
+    assert end.len() <= LONGEST_SCREEN && end.len() > LONGEST_SCREEN - 4
+    let start = part_of("a$long end", false)
+    assert start.starts_with("aé") && !start.ends_with("end")
+    assert part_of("short", true) == "short"
+}

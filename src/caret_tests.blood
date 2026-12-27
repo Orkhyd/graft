@@ -1,0 +1,14 @@
+namespace cue.caret
+
+test "the line height is the smallest step between lines" {
+    assert line_step([10.0, 34.0, 58.0, 106.0], 18.0) == 24.0
+    assert line_step([10.0], 18.0) == 0.0
+    assert line_step([10.0, 12.0, 90.0], 18.0) == 0.0
+}
+
+test "a size far from what the app says is a wrong measure" {
+    assert likely(1.33, 1.0)
+    assert likely(2.0, 1.5)
+    assert !likely(0.5, 1.0)
+    assert !likely(5.0, 1.0)
+}
