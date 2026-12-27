@@ -54,6 +54,7 @@ $app = Start-Process $Cue -PassThru
 try {
     $null = Wait-For { Test-Path "$Out\now.txt" }; Start-Sleep 2
     Set-Draft 'see you there'
+    & $Cue read | Out-Host
     [Keys2]::Tap(0xA3); Check 'right Ctrl asks Claude' (Wait-For { Test-Path "$Out\asked.txt" })
     Start-Sleep -Milliseconds 900
     Check 'Claude gets the draft' ((Get-Content "$Out\asked.txt" -Raw) -match '<draft>see you there</draft>')
@@ -78,9 +79,9 @@ try {
     Check 'without an offer, Enter is just Enter' ((Now) -eq '1|five')
     Set-Draft 'six'; Ask; [Keys2]::Tap(0x41); Start-Sleep -Milliseconds 300
     Check 'typing on drops it' ((Now) -eq '0|sixa' -and -not [Keys2]::Label())
-    Set-Draft 'nine'; Ask; [Keys2]::Click(700, 600); Start-Sleep -Milliseconds 300
+    Set-Draft 'nine'; Ask; [Keys2]::Click(700, 300); Start-Sleep -Milliseconds 300
     Check 'a click drops it' (-not [Keys2]::Label())
-    function Pick($Item) { [Keys2]::TrayMenu(); $null = Wait-For { [Keys2]::MenuOpen() }; Start-Sleep -Milliseconds 250; if ($Item -eq 0) { [Keys2]::Shot("$Out\menu.png") }; [Keys2]::ClickItem($Item); Start-Sleep -Milliseconds 400 }
+    function Pick($Item) { [Keys2]::TrayMenu(); $null = Wait-For { [Keys2]::MenuOpen() }; Start-Sleep -Milliseconds 250; if ($Item -eq 0) { [Keys2]::Shot("$Out\menu.png") }; [Keys2]::ClickItem($Item); Start-Sleep -Milliseconds 400; if ($Item -eq 0) { [Keys2]::Click(600, 450); Start-Sleep -Milliseconds 200 } }
     function Starts { (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').'Cue in Blood' }
     Pick 0; Set-Draft 'seven'; Ask
     Check 'paused from the tray, right Ctrl does nothing' ((Now) -eq '0|seven' -and -not [Keys2]::Label())
@@ -90,6 +91,20 @@ try {
     Pick 1; Check 'and off' (-not (Starts))
     Check 'Cue is still running' (-not $app.HasExited)
     Pick 7; Check 'Exit closes it' (Wait-For { $app.HasExited })
+    $app = Start-Process $Cue -PassThru; Start-Sleep 1
+    Remove-Item "$Out\asked.txt" -ErrorAction SilentlyContinue
+    $page = '<title>Room</title><body style="background:#1b1b1f;color:#eee;font:16px Inter,Segoe UI,sans-serif"><p>Ana: are you coming tonight?</p><div id=b contenteditable role=textbox style="margin-top:220px;padding:12px;background:#28282e;border-radius:10px;line-height:24px;outline:0">see you there</div><script>b.focus();let r=document.createRange();r.selectNodeContents(b);r.collapse(false);getSelection().removeAllRanges();getSelection().addRange(r);setInterval(()=>document.title="Room|"+b.innerText,50)</script>'
+    $serve = Start-Job -ArgumentList $page { param($page) $l = [Net.HttpListener]::new(); $l.Prefixes.Add('http://localhost:8123/'); $l.Start(); $bytes = [Text.Encoding]::UTF8.GetBytes($page); while ($true) { $c = $l.GetContext(); $c.Response.ContentType = 'text/html; charset=utf-8'; $c.Response.OutputStream.Write($bytes, 0, $bytes.Length); $c.Response.Close() } }
+    $chat | Stop-Process -Force
+    $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+    Start-Process $edge "--user-data-dir=`"$Out\edge`" --no-first-run --no-default-browser-check --window-size=900,600 --window-position=60,60 http://localhost:8123/"
+    function Room { (Get-Process msedge -ErrorAction SilentlyContinue | Where-Object MainWindowTitle -like 'Room*').MainWindowTitle }
+    $null = Wait-For { Room } 15000; Start-Sleep 3
+    & $Cue read | Out-Host
+    Ask; [Keys2]::Shot("$Out\browser.png")
+    [Keys2]::Tap(9); [Keys2]::Tap(9)
+    Check 'it works in a web page' (Wait-For { (Room) -like '*see you there and the rest*' })
+    [Keys2]::Shot("$Out\browser-after.png")
 }
-finally { [Keys2]::Shot("$Out\end.png"); $app, $chat | Where-Object { -not $_.HasExited } | Stop-Process -Force }
+finally { Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force; [Keys2]::Shot("$Out\end.png"); $app, $chat | Where-Object { -not $_.HasExited } | Stop-Process -Force }
 if ($script:bad) { exit 1 }
