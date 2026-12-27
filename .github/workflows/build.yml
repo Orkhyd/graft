@@ -23,6 +23,7 @@ jobs:
           "$env:ProgramFiles\LLVM\bin" | Out-File $env:GITHUB_PATH -Append -Encoding utf8
       - uses: actions/cache@v4
         with: { path: .db, key: "rules-${{ env.BLOOD }}-${{ github.run_id }}", restore-keys: "rules-${{ env.BLOOD }}-" }
+      - run: blood pkg fetch
       - run: blood --db .db check
       - run: blood --db .db lint
       - run: blood --db .db test --engine vm
@@ -45,6 +46,7 @@ jobs:
           "$env:ProgramFiles\LLVM\bin" | Out-File $env:GITHUB_PATH -Append -Encoding utf8
       - uses: actions/cache@v4
         with: { path: .db, key: "keys-${{ env.BLOOD }}-${{ github.run_id }}", restore-keys: "keys-${{ env.BLOOD }}-" }
+      - run: blood pkg fetch
       - run: blood --db .db build cue.main -o cue.exe
       - run: .\cue.exe read | Out-Host
       - name: Press the real keys
