@@ -1,7 +1,7 @@
 namespace cue
 
 pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
-    if std.sys.Env.arg(1) is .Some(word) && word == "read" {
+    if std.sys.Env.arg(0) is .Some(word) && word == "read" {
         let sizes = provide { std.Unsafe, cue.com.Ole, cue.screen.Desktop } { seen() }
         std.sys.Stdio.write_out("$sizes\n")?
         return

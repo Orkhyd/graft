@@ -3,6 +3,7 @@ Package {
     entry: "cue.main"
     ffi: Ffi {
         symbols: [
+            "cue_on_key", "cue_on_message", "cue_worker",
             "GetForegroundWindow", "GetWindowThreadProcessId", "GetWindowTextW", "OpenProcess", "QueryFullProcessImageNameW", "CloseHandle",
             "CoInitializeEx", "CoCreateInstance", "CoTaskMemAlloc", "CoTaskMemFree", "DispCallFunc", "SysStringLen", "SysFreeString", "VariantClear",
             "FindWindowW", "RegisterClassExW", "CreateWindowExW", "DefWindowProcW", "SetWindowLongPtrW", "GetWindowLongPtrW",
