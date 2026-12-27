@@ -1,0 +1,173 @@
+namespace cue.screen
+
+pub shareable extern service Desktop {
+    fn foreground() -> u64 = "GetForegroundWindow";
+    fn window_process(window: u64, mut pid: u32) -> u32 = "GetWindowThreadProcessId";
+    fn title(window: u64, at: u64, max: i32) -> i32 = "GetWindowTextW";
+    fn open_process(access: u32, inherit: i32, pid: u32) -> u64 = "OpenProcess";
+    fn process_path(process: u64, flags: u32, at: u64, mut size: u32) -> i32 = "QueryFullProcessImageNameW";
+    fn close(handle: u64) -> i32 = "CloseHandle";
+}
+
+pub struct Focus {
+    pub window: u64
+    pub app: str
+    pub title: str
+    pub text: str
+    pub editable: bool
+    pub password: bool
+}
+
+const QUERY_LIMITED: u32 = 0x1000
+const IN_PROCESS_SERVER: u32 = 1
+const APARTMENT: u32 = 2
+const LONGEST_TEXT: u32 = 8000
+
+const AUTOMATION_FOCUSED: u64 = 8
+const ELEMENT_PROPERTY: u64 = 10
+const ELEMENT_PATTERN: u64 = 16
+const TEXT_DOCUMENT: u64 = 7
+const RANGE_TEXT: u64 = 12
+
+const CONTROL_TYPE: u32 = 30003
+const IS_PASSWORD: u32 = 30019
+const VALUE_TEXT: u32 = 30045
+const VALUE_READ_ONLY: u32 = 30046
+const TEXT_PATTERN: u32 = 10014
+const EDIT: u32 = 50004
+
+const VT_EMPTY: u16 = 0
+const VT_BSTR: u16 = 8
+const VT_BOOL: u16 = 11
+
+@derive(Copy)
+@repr(C)
+struct Guid { a: u32, b: u16, c: u16, d: [u8; 8] }
+
+const AUTOMATION_CLASS: Guid = Guid { a: 0xff48dba4, b: 0x60ef, c: 0x4201, d: [0xaa, 0x87, 0x54, 0x10, 0x3e, 0xef, 0x59, 0x4e] }
+const AUTOMATION: Guid = Guid { a: 0x30cbe57d, b: 0xd9d0, c: 0x452a, d: [0xab, 0x13, 0x7a, 0xc5, 0xac, 0x48, 0x25, 0xee] }
+
+/// The UTF-16 text of `units` units at `at`.
+priv fn wide(at: u64, units: u64) -> str needs { std.Unsafe } {
+    let all: Vec<u16> = Vec.with_capacity(units)
+    let from = std.ffi.Ptr.from_raw<u16>(at)
+    for i in 0..units { all.push(from.read_at(i)) }
+    std.sys.utf16_to_utf8(all) ?? ""
+}
+
+/// The program's name, without folder or `.exe`.
+pub fn name_of(path: str) -> str {
+    let parts = path.split("\\")
+    let last = parts[parts.len() - 1]
+    if std.text.lower(last).ends_with(".exe") { last[0..last.len() - 4].clone() } else { last.clone() }
+}
+
+priv fn app_of(window: u64) -> str needs { Desktop, cue.com.Ole, std.Unsafe } {
+    let pid: u32 = 0
+    Desktop.window_process(window, mut pid)
+    let process = Desktop.open_process(QUERY_LIMITED, 0, pid)
+    if process == 0 { return "" }
+    defer Desktop.close(process)
+    let at = cue.com.Ole.alloc(2048)
+    if at == 0 { return "" }
+    defer cue.com.Ole.free(at)
+    let size: u32 = 1024
+    if Desktop.process_path(process, 0, at, mut size) == 0 { return "" }
+    name_of(wide(at, size.to_u64()))
+}
+
+priv fn title_of(window: u64) -> str needs { Desktop, cue.com.Ole, std.Unsafe } {
+    let at = cue.com.Ole.alloc(1024)
+    if at == 0 { return "" }
+    defer cue.com.Ole.free(at)
+    let units = Desktop.title(window, at, 512)
+    wide(at, units.to_u64())
+}
+
+/// Asks for one object through the out-pointer that is the method's last argument.
+priv fn object_from(from: u64, slot: u64, before: Vec<cue.com.Arg>) -> u64 needs { cue.com.Ole, std.Unsafe } fails { cue.com.Error } {
+    let out = cue.com.Ole.alloc(8)
+    if out == 0 { fail cue.com.Error.OutOfMemory }
+    defer cue.com.Ole.free(out)
+    std.ffi.MutPtr.from_raw<u64>(out).write(0)
+    let args = before.clone()
+    args.push(.Word(out))
+    cue.com.call(from, slot, args)?
+    std.ffi.Ptr.from_raw<u64>(out).read()
+}
+
+@derive(Eq)
+enum Property { Empty, Text { text: str }, Number { n: u32 } }
+
+priv fn property(element: u64, id: u32) -> Property needs { cue.com.Ole, std.Unsafe } {
+    let out = cue.com.Ole.alloc(24)
+    if out == 0 { return .Empty }
+    defer cue.com.Ole.free(out)
+    std.ffi.MutPtr.from_raw<u64>(out).write(0)
+    let asked = try {
+        cue.com.call(element, ELEMENT_PROPERTY, [.Int(id), .Word(out)])?
+        true
+    } catch { cue.com.Error.Failed { .. } | cue.com.Error.OutOfMemory => false }
+    if !asked { return .Empty }
+    let kind = std.ffi.Ptr.from_raw<u16>(out).read()
+    let result: Property = if kind == VT_BSTR {
+        let text = std.ffi.Ptr.from_raw<u64>(out + 8).read()
+        Property.Text { text: wide(text, cue.com.Ole.bstr_len(text).to_u64()) }
+    } else if kind == VT_EMPTY {
+        Property.Empty
+    } else if kind == VT_BOOL {
+        Property.Number { n: std.ffi.Ptr.from_raw<u16>(out + 8).read().to_u32() }
+    } else {
+        Property.Number { n: std.ffi.Ptr.from_raw<u32>(out + 8).read() }
+    }
+    cue.com.Ole.variant_clear(out)
+    result
+}
+
+priv fn text_of(element: u64) -> str needs { cue.com.Ole, std.Unsafe } {
+    if property(element, VALUE_TEXT) is .Text(text) && !text.is_empty() { return text }
+    try { document_text(element)? } catch { cue.com.Error.Failed { .. } | cue.com.Error.OutOfMemory => "" }
+}
+
+priv fn document_text(element: u64) -> str needs { cue.com.Ole, std.Unsafe } fails { cue.com.Error } {
+    let pattern = object_from(element, ELEMENT_PATTERN, [.Int(TEXT_PATTERN)])?
+    if pattern == 0 { return "" }
+    defer cue.com.release(pattern)
+    let range = object_from(pattern, TEXT_DOCUMENT, [])?
+    if range == 0 { return "" }
+    defer cue.com.release(range)
+    let text = object_from(range, RANGE_TEXT, [.Int(LONGEST_TEXT)])?
+    if text == 0 { return "" }
+    defer cue.com.Ole.free_bstr(text)
+    wide(text, cue.com.Ole.bstr_len(text).to_u64())
+}
+
+/// What has the keyboard now. Nothing is read from a password box.
+pub fn focused(automation: u64) -> Option<Focus> needs { Desktop, cue.com.Ole, std.Unsafe } {
+    let window = Desktop.foreground()
+    if window == 0 { return .None }
+    let element = try { object_from(automation, AUTOMATION_FOCUSED, [])? } catch { cue.com.Error.Failed { .. } | cue.com.Error.OutOfMemory => 0 }
+    if element == 0 { return .None }
+    defer cue.com.release(element)
+    let password = property(element, IS_PASSWORD) != Property.Number { n: 0 }
+    let editable = property(element, VALUE_READ_ONLY) == Property.Number { n: 0 } || property(element, CONTROL_TYPE) == Property.Number { n: EDIT }
+    .Some(Focus {
+        window, password, editable
+        app: app_of(window)
+        title: title_of(window)
+        text: if password { "" } else { text_of(element) }
+    })
+}
+
+/// The desktop's accessibility service, or `0` if Windows refuses it.
+pub fn automation() -> u64 needs { cue.com.Ole, std.Unsafe } {
+    cue.com.Ole.co_initialize(0, APARTMENT)
+    let at = cue.com.Ole.alloc(40)
+    if at == 0 { return 0 }
+    defer cue.com.Ole.free(at)
+    std.ffi.MutPtr.from_raw<Guid>(at).write(AUTOMATION_CLASS)
+    std.ffi.MutPtr.from_raw<Guid>(at + 16).write(AUTOMATION)
+    std.ffi.MutPtr.from_raw<u64>(at + 32).write(0)
+    if cue.com.Ole.create(at, 0, IN_PROCESS_SERVER, at + 16, at + 32) < 0 { return 0 }
+    std.ffi.Ptr.from_raw<u64>(at + 32).read()
+}

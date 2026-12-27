@@ -1,5 +1,17 @@
 namespace cue
 
+/// Says what Cue can see of the text box in front, without printing its text.
 pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out("cue, in blood\n")?
+    let line = provide { std.Unsafe, cue.com.Ole, cue.screen.Desktop } {
+        let automation = cue.screen.automation()
+        if automation == 0 {
+            "no accessibility service"
+        } else {
+            match cue.screen.focused(automation) {
+                .Some(f) => "app=${f.app} title=${f.title.len()} text=${f.text.len()} editable=${f.editable} password=${f.password}"
+                .None => "nothing has the keyboard"
+            }
+        }
+    }
+    std.sys.Stdio.write_out("$line\n")?
 }

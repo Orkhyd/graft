@@ -1,0 +1,57 @@
+namespace cue.com
+
+pub shareable extern service Ole {
+    fn co_initialize(reserved: u64, model: u32) -> i32 = "CoInitializeEx";
+    fn create(clsid: u64, outer: u64, context: u32, iid: u64, out: u64) -> i32 = "CoCreateInstance";
+    fn alloc(size: u64) -> u64 = "CoTaskMemAlloc";
+    fn free(at: u64) = "CoTaskMemFree";
+    fn invoke(object: u64, slot_bytes: u64, convention: u32, result_type: u16, count: u32, types: u64, args: u64, result: u64) -> i32 = "DispCallFunc";
+    fn bstr_len(text: u64) -> u32 = "SysStringLen";
+    fn free_bstr(text: u64) = "SysFreeString";
+    fn variant_clear(at: u64) -> i32 = "VariantClear";
+}
+
+@derive(Copy)
+pub enum Error { Failed { code: i32 }, OutOfMemory }
+
+@derive(Copy)
+pub enum Arg { Int(u32), Word(u64) }
+
+const CDECL_ON_X64: u32 = 4
+const VT_I4: u16 = 3
+const VT_I8: u16 = 20
+const SLOT_RELEASE: u64 = 2
+const MAX_ARGS: u64 = 6
+const FRAME_BYTES: u64 = 256
+
+priv fn poke(at: u64, value: u64) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(at).write(value) }
+
+/// Calls method number `slot` of `object`'s table.
+pub fn call(object: u64, slot: u64, args: Vec<Arg>) needs { Ole, std.Unsafe } fails { Error } {
+    let frame = Ole.alloc(FRAME_BYTES)
+    if frame == 0 { fail Error.OutOfMemory }
+    let types = frame + MAX_ARGS * 24
+    let places = types + 16
+    let result = places + MAX_ARGS * 8
+    for i in 0..args.len() {
+        let cell = frame + i * 24
+        let (kind, value) = match args[i] {
+            .Int(n) => (VT_I4, n.to_u64())
+            .Word(w) => (VT_I8, w)
+        }
+        poke(cell, kind.to_u64())
+        poke(cell + 8, value)
+        std.ffi.MutPtr.from_raw<u16>(types + i * 2).write(kind)
+        poke(places + i * 8, cell)
+    }
+    let called = Ole.invoke(object, slot * 8, CDECL_ON_X64, VT_I4, args.len().to_u32(), types, places, result)
+    let answer = std.ffi.Ptr.from_raw<i32>(result + 8).read()
+    Ole.free(frame)
+    if called < 0 { fail Error.Failed { code: called } }
+    if answer < 0 { fail Error.Failed { code: answer } }
+}
+
+/// Gives back one reference to a COM object.
+pub fn release(object: u64) needs { Ole, std.Unsafe } {
+    try { call(object, SLOT_RELEASE, [])? } catch { Error.Failed { .. } | Error.OutOfMemory => () }
+}

@@ -1,1 +1,11 @@
-Package { name: "cue" }
+Package {
+    name: "cue"
+    entry: "cue.main"
+    ffi: Ffi {
+        symbols: [
+            "GetForegroundWindow", "GetWindowThreadProcessId", "GetWindowTextW", "OpenProcess", "QueryFullProcessImageNameW", "CloseHandle",
+            "CoInitializeEx", "CoCreateInstance", "CoTaskMemAlloc", "CoTaskMemFree", "DispCallFunc", "SysStringLen", "SysFreeString", "VariantClear",
+        ]
+        windows: Link { libs: ["user32", "ole32", "oleaut32"] }
+    }
+}

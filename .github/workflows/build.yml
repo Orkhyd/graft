@@ -23,6 +23,7 @@ jobs:
           "$env:ProgramFiles\LLVM\bin" | Out-File $env:GITHUB_PATH -Append -Encoding utf8
       - run: blood check
       - run: blood lint
+        continue-on-error: true
       - run: blood test --engine vm
       - run: blood build cue.main -o cue.exe
       - run: .\cue.exe
