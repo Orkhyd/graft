@@ -2,7 +2,7 @@ name: build
 on: { push: { branches: [main], tags: ["v*"], paths-ignore: ["docs/**", "**.md", "LICENSE"] }, workflow_dispatch: {} }
 permissions: { contents: read }
 env:
-  BLOOD: 0.0.24
+  BLOOD: 0.0.25
 jobs:
   rules:
     runs-on: windows-2025
