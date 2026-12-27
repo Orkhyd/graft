@@ -144,7 +144,7 @@ priv fn Worker.seen(mut w: Worker, window: u64, title: str) -> Option<cue.store.
         if w.reader.is_private(window, w.rules) { return .None }
         let .Some(page) = w.reader.page(window, LONGEST_KEPT) else { return .None }
         if page.url.is_empty() { return .None }
-        return .Some(cue.store.Item { kind: .Web, app, title: title.clone(), url: page.url, text: if w.settings.capture_page_text { page.text } else { "" }, at })
+        return .Some(cue.store.Item { kind: .Web, app, title: if page.title.is_empty() { title.clone() } else { page.title }, url: page.url, text: if w.settings.capture_page_text { page.text } else { "" }, at })
     }
     let reads = w.settings.capture_page_text && cue.settings.named(w.settings.chat_apps, app)
     let text = if reads && w.reader.page(window, LONGEST_KEPT) is .Some(page) { page.text } else { "" }

@@ -30,7 +30,7 @@ pub struct Focus {
     pub element: cue.automation.Element
 }
 
-pub struct Page { pub url: str, pub text: str }
+pub struct Page { pub title: str, pub url: str, pub text: str }
 
 /// Reads the apps on the screen. One per thread.
 pub struct Reader {
@@ -200,7 +200,7 @@ pub fn Reader.page(mut r: Reader, window: u64, longest: u32) -> Option<Page> nee
     let page: Option<Page> = .None
     if best is .Some(e) {
         let url = address(e)
-        page = .Some(Page { url: if url.is_empty() { r.url_around(e) } else { url }, text: read(e, longest) })
+        page = .Some(Page { title: e.words(cue.automation.NAME), url: if url.is_empty() { r.url_around(e) } else { url }, text: read(e, longest) })
     }
     for e in all { e.drop() }
     page
