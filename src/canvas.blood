@@ -103,16 +103,24 @@ pub fn Canvas.new(window: u64) -> Option<Canvas> needs { Direct, cue.com.Ole, st
     .Some(Canvas { window, target, brush, dc, notes })
 }
 
+/// A bitmap whose pixels, four bytes each from the top left, are at `bits`. It is `0` on failure.
+pub fn picture(dc: u64, width: i32, height: i32, mut bits: u64) -> u64 needs { Direct, cue.com.Ole, std.Unsafe } {
+    let header = cue.com.Ole.alloc(40)
+    if header == 0 { return 0 }
+    defer cue.com.Ole.free(header)
+    for i in 0..5u64 { cue.win.put<u64>(header + i * 8, 0) }
+    cue.win.put<u32>(header, 40)
+    cue.win.put<i32>(header + 4, width)
+    cue.win.put<i32>(header + 8, -height)
+    cue.win.put<u32>(header + 12, 1 | (32 << 16))
+    Direct.bitmap(dc, header, 0, mut bits, 0, 0)
+}
+
 /// Starts an empty picture of this size. Draw, then `show` it.
 pub fn Canvas.begin(mut c: Canvas, width: i32, height: i32) -> bool needs { Direct, cue.win.Gdi, cue.com.Ole, std.Unsafe } {
     if width != c.width || height != c.height {
-        for i in 0..5u64 { cue.win.put<u64>(c.notes + i * 8, 0) }
-        cue.win.put<u32>(c.notes, 40)
-        cue.win.put<i32>(c.notes + 4, width)
-        cue.win.put<i32>(c.notes + 8, -height)
-        cue.win.put<u32>(c.notes + 12, 1 | (32 << 16))
         let bits: u64 = 0
-        let bitmap = Direct.bitmap(c.dc, c.notes, 0, mut bits, 0, 0)
+        let bitmap = picture(c.dc, width, height, mut bits)
         if bitmap == 0 { return false }
         cue.win.Gdi.select(c.dc, bitmap)
         if c.bitmap != 0 { cue.win.Gdi.delete(c.bitmap) }

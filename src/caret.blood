@@ -3,6 +3,8 @@ namespace cue.caret
 const KNOWN_MS: i64 = 30_000
 const LOOK_MS: i64 = 350
 const LONGEST: u32 = 9000
+const NEAR: i64 = 3
+const CLEAR_END: f32 = 0.2
 
 struct Ratio { window: u64, family: str, value: f32, at: i64 }
 
@@ -26,6 +28,22 @@ pub fn line_step(tops: Vec<f32>, height: f32) -> f32 {
         }
     }
     best
+}
+
+/// The row under the feet of the letters: where `rows` of ink end most sharply, near `guess`.
+pub fn standing(rows: Vec<f32>, guess: i64) -> Option<i64> {
+    let most: f32 = 0.0
+    for ink in rows { most = std.f32.max(most, ink) }
+    let best = most * CLEAR_END
+    let found: Option<i64> = .None
+    for i in std.num.max(guess - NEAR, 1)..std.num.min(guess + NEAR + 1, rows.len().to_i64()) {
+        let fall = rows[(i - 1).to_u64()] - rows[i.to_u64()]
+        if fall > best {
+            best = fall
+            found = .Some(i)
+        }
+    }
+    found
 }
 
 priv fn number(p: cue.automation.Property, normal: f32) -> f32 {
@@ -120,7 +138,7 @@ priv fn hint_in(r: cue.screen.Reader, e: cue.automation.Element, area: cue.canva
 }
 
 /// Where the user would go on typing in `focus`, or why Cue cannot tell. Then the label is used.
-pub fn Finder.find(mut f: Finder, r: cue.screen.Reader, focus: cue.screen.Focus) -> cue.ghost.Caret needs { cue.view.Displays, cue.screen.Desktop, cue.win.User, cue.win.Kernel, cue.com.Ole, std.Unsafe } fails { Unknown } {
+pub fn Finder.find(mut f: Finder, r: cue.screen.Reader, focus: cue.screen.Focus) -> cue.ghost.Caret needs { cue.view.Displays, cue.screen.Desktop, cue.canvas.Direct, cue.win.Gdi, cue.win.User, cue.win.Kernel, cue.com.Ole, std.Unsafe } fails { Unknown } {
     if focus.terminal { fail Unknown { why: "a terminal" } }
     let .Some(all) = focus.element.whole() else { fail Unknown { why: "no text" } }
     defer all.drop()
@@ -132,20 +150,32 @@ pub fn Finder.find(mut f: Finder, r: cue.screen.Reader, focus: cue.screen.Focus)
 
 pub struct Unknown { pub why: str }
 
-priv fn Finder.at_end(mut f: Finder, r: cue.screen.Reader, focus: cue.screen.Focus, all: cue.automation.Span, selection: Vec<cue.automation.Span>) -> cue.ghost.Caret needs { cue.view.Displays, cue.screen.Desktop, cue.win.User, cue.win.Kernel, cue.com.Ole, std.Unsafe } fails { Unknown } {
+priv fn Finder.at_end(mut f: Finder, r: cue.screen.Reader, focus: cue.screen.Focus, all: cue.automation.Span, selection: Vec<cue.automation.Span>) -> cue.ghost.Caret needs { cue.view.Displays, cue.screen.Desktop, cue.canvas.Direct, cue.win.Gdi, cue.win.User, cue.win.Kernel, cue.com.Ole, std.Unsafe } fails { Unknown } {
     let area = focus.bounds
     let empty = all.text(LONGEST).trim().is_empty()
     if area.right - area.left < 120.0 { fail Unknown { why: "a narrow box" } }
     if !empty && selection.len() != 1 { fail Unknown { why: "no single cursor" } }
     let (_, scale) = cue.view.screen_at(((area.left + area.right) / 2.0).to_i32(), ((area.top + area.bottom) / 2.0).to_i32())
     let place = if empty { f.in_empty(r, focus, all, scale) } else { f.after_text(r, focus, all, selection[0], scale)? }
-    let (x, top, height, size, line, look) = place
+    let (x, top, height, size, line, look, letters) = place
     if top < area.top - 4.0 || top > area.bottom || x < area.left - 4.0 || x > area.right + 4.0 { fail Unknown { why: "outside its box" } }
     let .Some(back) = cue.screen.color_at(area.right.to_i32() - 3, (top + height / 2.0).to_i32()) else { fail Unknown { why: "no color" } }
-    cue.ghost.Caret { area, x, top, height, face: look.face, size, line, ink: look.ink, back, scale }
+    let caret = cue.ghost.Caret { area, x, top, height, face: look.face, size, line, ink: look.ink, back, scale }
+    caret.base = f.seen_base(caret, letters)
+    caret
 }
 
-priv fn Finder.in_empty(mut f: Finder, r: cue.screen.Reader, focus: cue.screen.Focus, all: cue.automation.Span, scale: f32) -> (f32, f32, f32, f32, f32, Style) needs { cue.win.Kernel, cue.com.Ole, std.Unsafe } {
+/// Apps round the height of their letters in their own ways, so this looks at the letters in `row`.
+priv fn Finder.seen_base(f: Finder, at: cue.ghost.Caret, row: Option<cue.canvas.Box>) -> Option<f32> needs { cue.screen.Desktop, cue.win.User, cue.win.Gdi, cue.canvas.Direct, cue.com.Ole, std.Unsafe } {
+    let b = row?
+    let first = b.top.floor()
+    let guess = (cue.ghost.expected(f.letters, at) - first).round().to_i64()
+    let rows = cue.screen.ink_rows(cue.canvas.Box { bottom: b.bottom + NEAR.to_f32(), ..b }, at.back)
+    let found = standing(rows, guess)?
+    .Some(first + found.to_f32())
+}
+
+priv fn Finder.in_empty(mut f: Finder, r: cue.screen.Reader, focus: cue.screen.Focus, all: cue.automation.Span, scale: f32) -> (f32, f32, f32, f32, f32, Style, Option<cue.canvas.Box>) needs { cue.win.Kernel, cue.com.Ole, std.Unsafe } {
     let look = style(all)
     let size = f.learned(r, focus.window, focus.element, look, scale)
     let area = focus.bounds
@@ -155,10 +185,10 @@ priv fn Finder.in_empty(mut f: Finder, r: cue.screen.Reader, focus: cue.screen.F
         .Some(b) => (b.left, b.top, b.bottom - b.top)
         .None => (area.left, area.top, std.f32.min(area.bottom - area.top, size * 1.5))
     }
-    (x, top, height, size, 0.0, move look)
+    (x, top, height, size, 0.0, move look, first)
 }
 
-priv fn Finder.after_text(mut f: Finder, r: cue.screen.Reader, focus: cue.screen.Focus, all: cue.automation.Span, cursor: cue.automation.Span, scale: f32) -> (f32, f32, f32, f32, f32, Style) needs { cue.win.Kernel, cue.com.Ole, std.Unsafe } fails { Unknown } {
+priv fn Finder.after_text(mut f: Finder, r: cue.screen.Reader, focus: cue.screen.Focus, all: cue.automation.Span, cursor: cue.automation.Span, scale: f32) -> (f32, f32, f32, f32, f32, Style, Option<cue.canvas.Box>) needs { cue.win.Kernel, cue.com.Ole, std.Unsafe } fails { Unknown } {
     let .Some(rest) = cursor.duplicate() else { fail Unknown { why: "no cursor" } }
     defer rest.drop()
     rest.join(.Last, all, .Last)
@@ -197,6 +227,10 @@ priv fn Finder.after_text(mut f: Finder, r: cue.screen.Reader, focus: cue.screen
         size = f.learned(r, focus.window, focus.element, style, scale)
     }
     let tops: Vec<f32> = []
-    for one in all.lines() { if one.bottom - one.top - height < 3.0 && height - (one.bottom - one.top) < 3.0 { tops.push(one.top) } }
-    (end.right + spaces * height, end.top, height, size, line_step(tops, height), move style)
+    let row = end
+    for one in all.lines() {
+        if one.bottom - one.top - height < 3.0 && height - (one.bottom - one.top) < 3.0 { tops.push(one.top) }
+        if (one.top - end.top).abs() < 1.0 && (one.bottom - end.bottom).abs() < 1.0 && one.right <= end.right + 1.0 { row = cue.canvas.Box { left: std.f32.min(row.left, one.left), ..row } }
+    }
+    (end.right + spaces * height, end.top, height, size, line_step(tops, height), move style, .Some(row))
 }

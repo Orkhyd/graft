@@ -38,6 +38,17 @@ public static class Keys2 {
   public static void ClickItem(uint item) { var menu = SendMessageW(FindWindowW("#32768", null), 0x01E1, IntPtr.Zero, IntPtr.Zero); Area r; GetMenuItemRect(IntPtr.Zero, menu, item, out r); Click((r.L + r.R) / 2, (r.T + r.B) / 2); }
   public static bool MenuOpen() { return FindWindowW("#32768", null) != IntPtr.Zero; }
   public static bool Label() { var h = FindWindowW("CueInBlood", null); return h != IntPtr.Zero && IsWindowVisible(h); }
+  static int Foot(Bitmap b, int x0, int x1, int y0, int y1) {
+    double last = 0, best = 0; int at = -1;
+    for (int y = y0; y <= y1; y++) { double ink = 0; for (int x = x0; x <= x1; x++) ink += Math.Abs(b.GetPixel(x, y).GetBrightness() - b.GetPixel(x0 - 6, y).GetBrightness()); if (last - ink > best) { best = last - ink; at = y; } last = ink; }
+    return at; }
+  public static string Feet(string path) { using (var b = new Bitmap(path)) {
+    Func<int, int, bool> box = (x, y) => { var c = b.GetPixel(x, y); return Math.Abs(c.R - 40) < 2 && Math.Abs(c.G - 40) < 2 && Math.Abs(c.B - 46) < 2; };
+    int top = 0, end = 0; for (int y = 150; y < 640; y++) if (box(88, y)) { if (top == 0) top = y; end = y; }
+    if (top == 0) return "no box";
+    int from = 0, to = 0; for (int x = 84; x < 500; x++) for (int y = top + 4; y < end - 4; y++) if (b.GetPixel(x, y).GetBrightness() > 0.8) { if (from == 0) from = x; to = x; }
+    if (from == 0) return "no text";
+    return Foot(b, from, to - 3, top + 4, end - 4) + "|" + Foot(b, to + 5, to + 60, top + 4, end - 4); } }
   public static void Shot(string path) { var r = System.Windows.Forms.Screen.PrimaryScreen.Bounds; using (var b = new Bitmap(r.Width, r.Height)) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(0, 0, 0, 0, r.Size); b.Save(path); } }
 }
 '@
@@ -93,7 +104,7 @@ try {
     Pick 7; Check 'Exit closes it' (Wait-For { $app.HasExited })
     $app = Start-Process $Cue -PassThru; Start-Sleep 1
     Remove-Item "$Out\asked.txt" -ErrorAction SilentlyContinue
-    $page = '<title>Room</title><body style="background:#1b1b1f;color:#eee;font:16px Inter,Segoe UI,sans-serif"><p>Ana: are you coming tonight?</p><div id=b contenteditable role=textbox style="margin-top:220px;padding:12px;background:#28282e;border-radius:10px;line-height:24px;outline:0">see you there</div><script>b.focus();let r=document.createRange();r.selectNodeContents(b);r.collapse(false);getSelection().removeAllRanges();getSelection().addRange(r);setInterval(()=>document.title="Room|"+b.innerText,50)</script>'
+    $page = '<title>Room</title><body style="background:#1b1b1f;color:#eee;font:16px Inter,Segoe UI,sans-serif"><p>Ana: are you coming tonight?</p><div id=b contenteditable role=textbox style="margin-top:220px;padding:12px;background:#28282e;border-radius:10px;line-height:24px;outline:0">see you there</div><script>b.focus();let r=document.createRange();r.selectNodeContents(b);r.collapse(false);getSelection().removeAllRanges();getSelection().addRange(r);addEventListener("keydown",e=>{if(e.key=="F2"){e.preventDefault();b.style.zoom=[.9,1.1,1.2,1.35][n++]}});let n=0;setInterval(()=>document.title="Room|"+b.innerText,50)</script>'
     $serve = Start-Job -ArgumentList $page { param($page) $l = [Net.HttpListener]::new(); $l.Prefixes.Add('http://localhost:8123/'); $l.Start(); $bytes = [Text.Encoding]::UTF8.GetBytes($page); while ($true) { $c = $l.GetContext(); $c.Response.ContentType = 'text/html; charset=utf-8'; $c.Response.OutputStream.Write($bytes, 0, $bytes.Length); $c.Response.Close() } }
     $chat | Stop-Process -Force
     $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
@@ -102,6 +113,11 @@ try {
     $null = Wait-For { Room } 15000; Start-Sleep 3
     & $Cue read | Out-Host
     Ask; [Keys2]::Shot("$Out\browser.png")
+    foreach ($zoom in '1', '0.9', '1.1', '1.2', '1.35') {
+        if ($zoom -ne '1') { [Keys2]::Tap(0x1B); [Keys2]::Tap(0x71); Start-Sleep -Milliseconds 500; & $Cue read | Select-Object -Last 1 | Out-Host; Ask; [Keys2]::Shot("$Out\zoom-$zoom.png") }
+        $feet = [Keys2]::Feet($(if ($zoom -eq '1') { "$Out\browser.png" } else { "$Out\zoom-$zoom.png" }))
+        Check "the grey text stands on the same row at zoom $zoom ($feet)" ($feet -match '^(\d+)\|\1$')
+    }
     [Keys2]::Tap(9); [Keys2]::Tap(9)
     Check 'it works in a web page' (Wait-For { (Room) -like '*see you there and the rest*' })
     [Keys2]::Shot("$Out\browser-after.png")

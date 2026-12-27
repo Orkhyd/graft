@@ -13,7 +13,7 @@ Package {
             "DestroyMenu", "TrackPopupMenu", "GetCursorPos", "SetForegroundWindow", "RegisterWindowMessageW", "MessageBoxW",
             "RegGetValueW", "RegSetKeyValueW", "RegDeleteKeyValueW", "GetModuleFileNameW",
             "cue_on_key", "cue_on_mouse", "cue_on_message", "cue_worker",
-            "GetForegroundWindow", "GetWindow", "SendMessageTimeoutW", "GetPixel", "GetWindowThreadProcessId", "GetWindowTextW", "OpenProcess", "QueryFullProcessImageNameW", "CloseHandle",
+            "GetForegroundWindow", "GetWindow", "SendMessageTimeoutW", "GetPixel", "BitBlt", "GetWindowThreadProcessId", "GetWindowTextW", "OpenProcess", "QueryFullProcessImageNameW", "CloseHandle",
             "CoInitializeEx", "CoCreateInstance", "CoTaskMemAlloc", "CoTaskMemFree", "DispCallFunc", "SysStringLen", "SysFreeString", "VariantClear", "SafeArrayDestroy",
             "FindWindowW", "RegisterClassExW", "CreateWindowExW", "DefWindowProcW", "SetWindowLongPtrW", "GetWindowLongPtrW",
             "SetWindowPos", "ShowWindow",

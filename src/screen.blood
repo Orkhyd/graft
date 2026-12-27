@@ -10,11 +10,15 @@ pub shareable extern service Desktop {
     fn near(window: u64, how: u32) -> u64 = "GetWindow";
     fn ask(window: u64, message: u32, w: u64, l: i64, flags: u32, ms: u32, mut answer: u64) -> i64 = "SendMessageTimeoutW";
     fn pixel(dc: u64, x: i32, y: i32) -> u32 = "GetPixel";
+    fn copy(to: u64, x: i32, y: i32, wide: i32, high: i32, from: u64, from_x: i32, from_y: i32, how: u32) -> i32 = "BitBlt";
 }
 
 const QUERY_LIMITED: u32 = 0x1000
 const LONGEST_DRAFT: u32 = 8000
 const LONGEST_VIEW: u32 = 20000
+const COPY: u32 = 0x00CC_0020
+const WIDEST: i32 = 4000
+const HIGHEST: i32 = 400
 const DEEPEST: u64 = 80
 const PRIVATE_LOOKS: u64 = 600
 
@@ -85,6 +89,37 @@ pub fn color_at(x: i32, y: i32) -> Option<cue.canvas.Color> needs { Desktop, cue
     let color = Desktop.pixel(dc, x, y)
     cue.win.User.free_dc(0, dc)
     if color == 0xFFFF_FFFF { .None } else { .Some(cue.canvas.Color.from_windows(color)) }
+}
+
+/// How much each row of pixels in `area` differs from `back`, from the top down. Nothing when it cannot be read.
+pub fn ink_rows(area: cue.canvas.Box, back: cue.canvas.Color) -> Vec<f32> needs { Desktop, cue.win.User, cue.win.Gdi, cue.canvas.Direct, cue.com.Ole, std.Unsafe } {
+    let rows: Vec<f32> = []
+    let (left, top) = (area.left.floor().to_i32(), area.top.floor().to_i32())
+    let (wide, high) = (area.right.ceil().to_i32() - left, area.bottom.ceil().to_i32() - top)
+    if wide <= 0 || high <= 0 || wide > WIDEST || high > HIGHEST { return rows }
+    let screen = cue.win.User.dc(0)
+    defer cue.win.User.free_dc(0, screen)
+    let dc = cue.canvas.Direct.memory_dc(screen)
+    if dc == 0 { return rows }
+    defer cue.canvas.Direct.drop_dc(dc)
+    let bits: u64 = 0
+    let bitmap = cue.canvas.picture(dc, wide, high, mut bits)
+    if bitmap == 0 { return rows }
+    defer cue.win.Gdi.delete(bitmap)
+    let before = cue.win.Gdi.select(dc, bitmap)
+    defer cue.win.Gdi.select(dc, before)
+    if Desktop.copy(dc, 0, 0, wide, high, screen, left, top, COPY) == 0 { return rows }
+    let plain = back.light()
+    for y in 0..high {
+        let ink: f32 = 0.0
+        for x in 0..wide {
+            let p = cue.win.take<u32>(bits + ((y * wide + x) * 4).to_u64())
+            let light = cue.canvas.Color { r: ((p >> 16) & 0xFF).to_f32() / 255.0, g: ((p >> 8) & 0xFF).to_f32() / 255.0, b: (p & 0xFF).to_f32() / 255.0 }.light()
+            ink += (light - plain).abs()
+        }
+        rows.push(ink)
+    }
+    rows
 }
 
 /// Browsers and Electron apps share their text only once something asks for it.

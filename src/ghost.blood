@@ -12,6 +12,8 @@ pub struct Caret {
     pub x: f32
     pub top: f32
     pub height: f32
+    /// Where the letters around it stand, when that could be seen.
+    pub base: Option<f32> = .None
     pub face: cue.letters.Face
     pub size: f32
     pub line: f32
@@ -77,12 +79,18 @@ pub fn flowed(x: f32, row: u32, wide: f32, pieces: Vec<f32>, gap: f32) -> Vec<(f
     places
 }
 
+/// Where the letters around `at` should stand, from their font alone.
+pub fn expected(l: cue.letters.Letters, at: Caret) -> f32 needs { cue.com.Ole, std.Unsafe } {
+    let (tall, down) = l.shape(at.face)
+    at.top + (at.height - tall * at.size) / 2.0 + down * at.size
+}
+
 pub fn Ghost.new(l: cue.letters.Letters, at: Caret, words: Words, zoom: f32) -> Ghost needs { cue.com.Ole, std.Unsafe } fails { cue.com.Error } {
     let size = at.size * zoom
     let (tall, down) = l.shape(at.face)
     let line = std.f32.max(if at.line > 0.0 { at.line } else { at.size * 1.5 }, std.f32.max(at.height, size * 1.2)).round()
     let baseline = ((line - tall * size) / 2.0 + down * size).round()
-    let stands = at.top + (at.height - tall * at.size) / 2.0 + down * at.size
+    let stands = at.base ?? expected(l, at)
     let wide = at.area.right - at.area.left
     let indent = std.f32.clamp(at.x - at.area.left, 0.0, wide)
     let setting = cue.letters.Setting { wide, indent, line, baseline }
