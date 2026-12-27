@@ -30,6 +30,12 @@ public static class Keys2 {
   [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
   public static void TrayMenu() { SetCursorPos(500, 500); PostMessageW(FindWindowW("CueInBlood", null), 0x8005, IntPtr.Zero, (IntPtr)0x0205); }
+  [DllImport("user32.dll")] static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern bool GetMenuItemRect(IntPtr h, IntPtr menu, uint item, out Area r);
+  [DllImport("user32.dll")] static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
+  [StructLayout(LayoutKind.Sequential)] struct Area { public int L, T, R, B; }
+  public static void Click(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(80); mouse_event(2, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(40); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
+  public static void ClickItem(uint item) { var menu = SendMessageW(FindWindowW("#32768", null), 0x01E1, IntPtr.Zero, IntPtr.Zero); Area r; GetMenuItemRect(IntPtr.Zero, menu, item, out r); Click((r.L + r.R) / 2, (r.T + r.B) / 2); }
   public static bool MenuOpen() { return FindWindowW("#32768", null) != IntPtr.Zero; }
   public static bool Label() { var h = FindWindowW("CueInBlood", null); return h != IntPtr.Zero && IsWindowVisible(h); }
   public static void Shot(string path) { var r = System.Windows.Forms.Screen.PrimaryScreen.Bounds; using (var b = new Bitmap(r.Width, r.Height)) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(0, 0, 0, 0, r.Size); b.Save(path); } }
@@ -54,13 +60,15 @@ try {
     Remove-Item "$Out\asked.txt" -ErrorAction SilentlyContinue
     Check 'the label shows, and nothing is typed yet' ([Keys2]::Label() -and (Now) -eq '0|see you there')
     [Keys2]::Shot("$Out\label.png")
-    [Keys2]::Tap(9); [Keys2]::Tap(9)
+    [Keys2]::Tap(9); Start-Sleep -Milliseconds 120; [Keys2]::Shot("$Out\held.png"); [Keys2]::Tap(9)
     Check 'Tab Tab adds it' (Wait-For { (Now) -eq '0|see you there and the rest' })
     Check 'the label goes' (-not [Keys2]::Label())
     Set-Draft 'one'; Ask; [Keys2]::Tap(0x1B); Start-Sleep -Milliseconds 300
     Check 'Esc drops it' ((Now) -eq '0|one' -and -not [Keys2]::Label())
     Set-Draft 'two'; Ask; Ask; [Keys2]::Tap(9); [Keys2]::Tap(9)
     Check 'asking again gives another' (Wait-For { (Now) -eq '0|two or something else' })
+    Set-Draft 'a longer message that nearly fills the whole line of this box and'; Ask; [Keys2]::Shot("$Out\long.png"); [Keys2]::Tap(0x1B)
+    Set-Draft ''; Ask; [Keys2]::Shot("$Out\empty.png"); [Keys2]::Tap(0x1B)
     Set-Draft 'three'; Ask; [Keys2]::Tap(13)
     Check 'Enter adds and sends once' (Wait-For { (Now) -eq '1|three and the rest' }); Start-Sleep -Milliseconds 400
     Check 'and only once' ((Now) -eq '1|three and the rest')
@@ -70,16 +78,18 @@ try {
     Check 'without an offer, Enter is just Enter' ((Now) -eq '1|five')
     Set-Draft 'six'; Ask; [Keys2]::Tap(0x41); Start-Sleep -Milliseconds 300
     Check 'typing on drops it' ((Now) -eq '0|sixa' -and -not [Keys2]::Label())
-    function Pick($Downs) { [Keys2]::TrayMenu(); $null = Wait-For { [Keys2]::MenuOpen() }; Start-Sleep -Milliseconds 200; for ($i = 0; $i -lt $Downs; $i++) { [Keys2]::Tap(0x28) }; if ($Downs -eq 1) { [Keys2]::Shot("$Out\menu.png") }; [Keys2]::Tap(13); Start-Sleep -Milliseconds 400 }
+    Set-Draft 'nine'; Ask; [Keys2]::Click(700, 600); Start-Sleep -Milliseconds 300
+    Check 'a click drops it' (-not [Keys2]::Label())
+    function Pick($Item) { [Keys2]::TrayMenu(); $null = Wait-For { [Keys2]::MenuOpen() }; Start-Sleep -Milliseconds 250; if ($Item -eq 0) { [Keys2]::Shot("$Out\menu.png") }; [Keys2]::ClickItem($Item); Start-Sleep -Milliseconds 400 }
     function Starts { (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').'Cue in Blood' }
-    Pick 1; Set-Draft 'seven'; Ask
+    Pick 0; Set-Draft 'seven'; Ask
     Check 'paused from the tray, right Ctrl does nothing' ((Now) -eq '0|seven' -and -not [Keys2]::Label())
-    Pick 1; Set-Draft 'eight'; Ask; [Keys2]::Tap(9); [Keys2]::Tap(9)
+    Pick 0; Set-Draft 'eight'; Ask; [Keys2]::Tap(9); [Keys2]::Tap(9)
     Check 'and works again after' (Wait-For { (Now) -eq '0|eight and the rest' })
-    Pick 2; Check 'Start with Windows turns on' ((Starts) -eq "`"$Cue`"")
-    Pick 2; Check 'and off' (-not (Starts))
+    Pick 1; Check 'Start with Windows turns on' ((Starts) -eq "`"$Cue`"")
+    Pick 1; Check 'and off' (-not (Starts))
     Check 'Cue is still running' (-not $app.HasExited)
-    Pick 4; Check 'Exit closes it' (Wait-For { $app.HasExited })
+    Pick 7; Check 'Exit closes it' (Wait-For { $app.HasExited })
 }
 finally { [Keys2]::Shot("$Out\end.png"); $app, $chat | Where-Object { -not $_.HasExited } | Stop-Process -Force }
 if ($script:bad) { exit 1 }

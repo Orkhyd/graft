@@ -1,0 +1,183 @@
+namespace cue.canvas
+
+pub shareable extern service Direct {
+    fn drawing(kind: u32, id: u64, details: u64, out: u64) -> i32 = "D2D1CreateFactory";
+    fn lettering(kind: u32, id: u64, out: u64) -> i32 = "DWriteCreateFactory";
+    fn memory_dc(like: u64) -> u64 = "CreateCompatibleDC";
+    fn drop_dc(dc: u64) -> i32 = "DeleteDC";
+    fn bitmap(dc: u64, details: u64, usage: u32, mut bits: u64, section: u64, offset: u32) -> u64 = "CreateDIBSection";
+    fn present(window: u64, screen: u64, place: u64, size: u64, dc: u64, from: u64, key: u32, blend: u64, flags: u32) -> i32 = "UpdateLayeredWindow";
+}
+
+@derive(Copy, Eq, Show)
+@repr(C)
+pub struct Color { pub r: f32, pub g: f32, pub b: f32, pub a: f32 = 1.0 }
+
+@derive(Copy, Eq, Show)
+@repr(C)
+pub struct Box { pub left: f32, pub top: f32, pub right: f32, pub bottom: f32 }
+
+pub const RED: Color = Color { r: 0.863, g: 0.122, b: 0.227 }
+pub const ON_RED: Color = Color { r: 1.0, g: 0.953, b: 0.925 }
+pub const INK: Color = Color { r: 0.949, g: 0.949, b: 0.949 }
+pub const GROUND: Color = Color { r: 0.039, g: 0.039, b: 0.039 }
+
+pub fn Color.faded(c: Color, a: f32) -> Color { Color { a: c.a * a, ..c } }
+
+pub fn Color.toward(from: Color, to: Color, by: f32) -> Color {
+    Color { r: std.f32.lerp(from.r, to.r, by), g: std.f32.lerp(from.g, to.g, by), b: std.f32.lerp(from.b, to.b, by), a: std.f32.lerp(from.a, to.a, by) }
+}
+
+/// How light the eye finds it, from 0 to 1.
+pub fn Color.light(c: Color) -> f32 { 0.299 * c.r + 0.587 * c.g + 0.114 * c.b }
+
+/// From the `0x00BBGGRR` that Windows gives.
+pub fn Color.from_windows(c: u32) -> Color {
+    Color { r: (c & 0xFF).to_f32() / 255.0, g: ((c >> 8) & 0xFF).to_f32() / 255.0, b: ((c >> 16) & 0xFF).to_f32() / 255.0 }
+}
+
+const DRAWING: cue.com.Guid = cue.com.Guid { a: 0x06152247, b: 0x6f50, c: 0x465a, d: [0x92, 0x45, 0x11, 0x8b, 0xfd, 0x3b, 0x60, 0x07] }
+
+const FACTORY_TARGET: u64 = 16
+const TARGET_BRUSH: u64 = 8
+const TARGET_LINE_ROUND: u64 = 18
+const TARGET_FILL_ROUND: u64 = 19
+const TARGET_LAYOUT: u64 = 28
+const TARGET_MOVE: u64 = 30
+const TARGET_SMOOTH_TEXT: u64 = 34
+const TARGET_CLIP: u64 = 45
+const TARGET_UNCLIP: u64 = 46
+const TARGET_CLEAR: u64 = 47
+const TARGET_BEGIN: u64 = 48
+const TARGET_END: u64 = 49
+const TARGET_BIND: u64 = 57
+const BRUSH_COLOR: u64 = 8
+
+const BGRA: u64 = 87
+const PREMULTIPLIED: u32 = 1
+const SOFTWARE: u64 = 1
+const GREY_TEXT: u32 = 2
+const DRAW_COLOR_FONT: u32 = 4
+const BLEND_ALPHA: u32 = 0x0100_0000
+const NOTES_BYTES: u64 = 128
+
+/// A picture in memory that Direct2D draws on and Windows shows with its transparency.
+@derive(Copy)
+pub struct Canvas {
+    pub window: u64
+    pub width: i32 = 0
+    pub height: i32 = 0
+    pub bits: u64 = 0
+    priv target: u64
+    priv brush: u64
+    priv dc: u64
+    priv bitmap: u64 = 0
+    priv notes: u64
+}
+
+@derive(Copy)
+@repr(C)
+struct Round { area: Box, x: f32, y: f32 }
+
+/// A canvas for `window`, or nothing when Windows has no Direct2D.
+pub fn Canvas.new(window: u64) -> Option<Canvas> needs { Direct, cue.com.Ole, std.Unsafe } {
+    let notes = cue.com.Ole.alloc(NOTES_BYTES)
+    let dc = Direct.memory_dc(0)
+    if notes == 0 || dc == 0 { return .None }
+    cue.win.put(notes, DRAWING)
+    cue.win.put<u64>(notes + 16, 0)
+    if Direct.drawing(0, notes, 0, notes + 16) < 0 { return .None }
+    let factory = cue.win.take<u64>(notes + 16)
+    defer cue.com.release(factory)
+    cue.win.put<u64>(notes, SOFTWARE | (BGRA << 32))
+    cue.win.put<u32>(notes + 8, PREMULTIPLIED)
+    cue.win.put<f32>(notes + 12, 96.0)
+    cue.win.put<f32>(notes + 16, 96.0)
+    cue.win.put<u64>(notes + 20, 0)
+    let target = (try cue.com.object_from(factory, FACTORY_TARGET, [.Word(notes)])).ok() ?? 0
+    if target == 0 { return .None }
+    cue.com.tell(target, TARGET_SMOOTH_TEXT, [.Int(GREY_TEXT)])
+    cue.win.put(notes, INK)
+    let brush = (try cue.com.object_from(target, TARGET_BRUSH, [.Word(notes), .Word(0)])).ok() ?? 0
+    if brush == 0 { return .None }
+    .Some(Canvas { window, target, brush, dc, notes })
+}
+
+/// Starts an empty picture of this size. Draw, then `show` it.
+pub fn Canvas.begin(mut c: Canvas, width: i32, height: i32) -> bool needs { Direct, cue.win.Gdi, cue.com.Ole, std.Unsafe } {
+    if width != c.width || height != c.height {
+        for i in 0..5u64 { cue.win.put<u64>(c.notes + i * 8, 0) }
+        cue.win.put<u32>(c.notes, 40)
+        cue.win.put<i32>(c.notes + 4, width)
+        cue.win.put<i32>(c.notes + 8, -height)
+        cue.win.put<u32>(c.notes + 12, 1 | (32 << 16))
+        let bits: u64 = 0
+        let bitmap = Direct.bitmap(c.dc, c.notes, 0, mut bits, 0, 0)
+        if bitmap == 0 { return false }
+        cue.win.Gdi.select(c.dc, bitmap)
+        if c.bitmap != 0 { cue.win.Gdi.delete(c.bitmap) }
+        c.bitmap = bitmap
+        c.bits = bits
+        c.width = width
+        c.height = height
+    }
+    cue.win.put(c.notes, cue.win.Rect { left: 0, top: 0, right: width, bottom: height })
+    if (try cue.com.call(c.target, TARGET_BIND, [.Word(c.dc), .Word(c.notes)])).ok().is_none() { return false }
+    cue.com.tell(c.target, TARGET_BEGIN, [])
+    c.shift(0.0, 0.0, 1.0)
+    cue.win.put(c.notes, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 })
+    cue.com.tell(c.target, TARGET_CLEAR, [.Word(c.notes)])
+    true
+}
+
+pub fn Canvas.end(c: Canvas) needs { cue.com.Ole, std.Unsafe } { cue.com.tell(c.target, TARGET_END, [.Word(0), .Word(0)]) }
+
+/// Puts the picture on the screen with its top left corner at `x`, `y`.
+pub fn Canvas.show(c: Canvas, x: i32, y: i32, alpha: f32) needs { Direct, std.Unsafe } {
+    let seen = (std.f32.clamp(alpha, 0.0, 1.0) * 255.0).to_u32()
+    cue.win.put(c.notes, cue.win.Rect { left: x, top: y, right: c.width, bottom: c.height })
+    cue.win.put<u64>(c.notes + 16, 0)
+    cue.win.put<u32>(c.notes + 24, BLEND_ALPHA | (seen << 16))
+    let _ = Direct.present(c.window, 0, c.notes, c.notes + 8, c.dc, c.notes + 16, 0, c.notes + 24, 2)
+}
+
+priv fn ink(c: Canvas, color: Color) needs { cue.com.Ole, std.Unsafe } {
+    cue.win.put(c.notes + 64, color)
+    cue.com.tell(c.brush, BRUSH_COLOR, [.Word(c.notes + 64)])
+}
+
+/// What is drawn next is moved, and grown around the origin first.
+pub fn Canvas.shift(c: Canvas, x: f32, y: f32, zoom: f32) needs { cue.com.Ole, std.Unsafe } {
+    let all: [f32; 6] = [zoom, 0.0, 0.0, zoom, x, y]
+    for i in 0..6u64 { cue.win.put<f32>(c.notes + i * 4, all[i]) }
+    cue.com.tell(c.target, TARGET_MOVE, [.Word(c.notes)])
+}
+
+pub fn Canvas.fill(c: Canvas, area: Box, corner: f32, color: Color) needs { cue.com.Ole, std.Unsafe } {
+    ink(c, color)
+    cue.win.put(c.notes, Round { area, x: corner, y: corner })
+    cue.com.tell(c.target, TARGET_FILL_ROUND, [.Word(c.notes), .Word(c.brush)])
+}
+
+/// A line one pixel wide just inside `area`.
+pub fn Canvas.outline(c: Canvas, area: Box, corner: f32, color: Color, thick: f32) needs { cue.com.Ole, std.Unsafe } {
+    ink(c, color)
+    let in_by = thick / 2.0
+    cue.win.put(c.notes, Round { area: Box { left: area.left + in_by, top: area.top + in_by, right: area.right - in_by, bottom: area.bottom - in_by }, x: corner, y: corner })
+    cue.com.tell(c.target, TARGET_LINE_ROUND, [.Word(c.notes), .Word(c.brush), .Real(thick), .Word(0)])
+}
+
+pub fn Canvas.clip(c: Canvas, area: Box) needs { cue.com.Ole, std.Unsafe } {
+    cue.win.put(c.notes, area)
+    cue.com.tell(c.target, TARGET_CLIP, [.Word(c.notes), .Int(1)])
+}
+
+pub fn Canvas.unclip(c: Canvas) needs { cue.com.Ole, std.Unsafe } { cue.com.tell(c.target, TARGET_UNCLIP, []) }
+
+pub fn Canvas.text(c: Canvas, words: cue.letters.Laid, x: f32, y: f32, color: Color) needs { cue.com.Ole, std.Unsafe } {
+    ink(c, color)
+    cue.win.put<f32>(c.notes, x)
+    cue.win.put<f32>(c.notes + 4, y)
+    let place = cue.win.take<u64>(c.notes)
+    cue.com.tell(c.target, TARGET_LAYOUT, [.Word(place), .Word(words.layout), .Word(c.brush), .Int(DRAW_COLOR_FONT)])
+}

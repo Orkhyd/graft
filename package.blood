@@ -9,17 +9,19 @@ Package {
             "DestroyMenu", "TrackPopupMenu", "GetCursorPos", "SetForegroundWindow", "RegisterWindowMessageW", "MessageBoxW",
             "RegGetValueW", "RegSetKeyValueW", "RegDeleteKeyValueW", "GetModuleFileNameW",
             "PostQuitMessage",
-            "cue_on_key", "cue_on_message", "cue_worker",
-            "GetForegroundWindow", "GetWindowThreadProcessId", "GetWindowTextW", "OpenProcess", "QueryFullProcessImageNameW", "CloseHandle",
-            "CoInitializeEx", "CoCreateInstance", "CoTaskMemAlloc", "CoTaskMemFree", "DispCallFunc", "SysStringLen", "SysFreeString", "VariantClear",
+            "cue_on_key", "cue_on_mouse", "cue_on_message", "cue_worker",
+            "GetForegroundWindow", "GetWindow", "SendMessageTimeoutW", "GetPixel", "GetWindowThreadProcessId", "GetWindowTextW", "OpenProcess", "QueryFullProcessImageNameW", "CloseHandle",
+            "CoInitializeEx", "CoCreateInstance", "CoTaskMemAlloc", "CoTaskMemFree", "DispCallFunc", "SysStringLen", "SysFreeString", "VariantClear", "SafeArrayDestroy",
             "FindWindowW", "RegisterClassExW", "CreateWindowExW", "DefWindowProcW", "SetWindowLongPtrW", "GetWindowLongPtrW",
-            "SetLayeredWindowAttributes", "SetWindowPos", "ShowWindow", "InvalidateRect", "BeginPaint", "EndPaint",
-            "GetDC", "ReleaseDC", "DrawTextW", "FillRect", "FrameRect", "SetWindowsHookExW", "UnhookWindowsHookEx",
+            "SetWindowPos", "ShowWindow",
+            "GetDC", "ReleaseDC", "SetWindowsHookExW", "UnhookWindowsHookEx",
             "CallNextHookEx", "GetAsyncKeyState", "SendInput", "GetMessageW", "PeekMessageW", "DispatchMessageW",
-            "PostMessageW", "PostThreadMessageW", "SetTimer", "KillTimer", "SetProcessDpiAwarenessContext", "GetDpiForWindow",
-            "CreateFontW", "CreateSolidBrush", "SelectObject", "DeleteObject", "SetTextColor", "SetBkMode", "GetModuleHandleW",
-            "CreateThread", "GetTickCount64", "Sleep", "OpenMutexW",
+            "PostMessageW", "PostThreadMessageW", "SetTimer", "KillTimer", "SetProcessDpiAwarenessContext",
+            "SelectObject", "DeleteObject", "GetModuleHandleW",
+            "D2D1CreateFactory", "DWriteCreateFactory", "CreateCompatibleDC", "DeleteDC", "CreateDIBSection", "UpdateLayeredWindow",
+            "MonitorFromPoint", "GetMonitorInfoW", "GetDpiForMonitor", "SystemParametersInfoW",
+            "CreateThread", "GetTickCount64", "Sleep", "CreateMutexW", "GetLastError", "WaitForSingleObject",
         ]
-        windows: Link { libs: ["user32", "ole32", "oleaut32", "gdi32", "shell32", "advapi32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+        windows: Link { libs: ["user32", "ole32", "oleaut32", "gdi32", "shell32", "advapi32", "d2d1", "dwrite", "shcore"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
 }

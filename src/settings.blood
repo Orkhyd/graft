@@ -1,0 +1,26 @@
+namespace cue.settings
+pub struct Settings {
+    pub paused: bool = false
+    pub replies: bool = true
+    pub reply_model: str = "haiku"
+    pub suggestion_size: f64 = 1.0
+    pub claude_config_dir: str = ""
+    pub excluded_hosts: Vec<str> = []
+    pub excluded_apps: Vec<str> = ["1Password", "Bitwarden", "KeePass", "KeePassXC", "LastPass", "Dashlane", "ProtonPass"]
+    pub agent_apps: Vec<str> = ["T3 Code", "Claude", "Codex", "ChatGPT", "Cursor", "OpenCode"]
+    pub agent_hosts: Vec<str> = ["claude.ai", "chatgpt.com", "gemini.google.com", "t3.chat", "grok.com"]
+    pub terminal_apps: Vec<str> = ["WindowsTerminal", "WindowsTerminalPreview"]
+    pub chat_apps: Vec<str> = ["Discord", "Slack", "ms-teams", "WhatsApp", "WhatsApp.Root", "Signal", "Telegram", "olk", "OUTLOOK"]
+    pub browser_apps: Vec<str> = ["chrome", "msedge", "brave", "vivaldi", "chromium", "firefox", "zen", "librewolf"]
+}
+pub fn named(list: [str], app: str) -> bool {
+    let small = std.text.lower(app)
+    for name in list {
+        let wanted = std.text.lower(name)
+        if small == wanted || small.starts_with("$wanted ") { return true }
+    }
+    false
+}
+
+pub fn load(home: str) -> Settings needs { std.sys.Fs } { Settings {} }
+pub fn save_paused(home: str, paused: bool) needs { std.sys.Fs } { }

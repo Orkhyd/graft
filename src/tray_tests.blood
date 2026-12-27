@@ -8,6 +8,6 @@ test "the paused icon keeps light and dark apart" {
 }
 
 test "the tip says when Cue is paused" {
-    assert tip(true) == "Cue in Blood (paused)"
-    assert tip(false) == "Cue in Blood"
+    assert tip(true) == "Cue (paused)"
+    assert tip(false) == "Cue"
 }

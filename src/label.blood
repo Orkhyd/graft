@@ -1,0 +1,114 @@
+namespace cue.label
+
+const ROOM: f32 = 24.0
+const GAP: f32 = 8.0
+const SIZE: f32 = 15.0
+const FAMILY: str = "Cascadia Mono"
+
+/// What the label says. Empty parts are left out.
+pub struct Words {
+    pub text: str
+    pub detail: str = ""
+    pub count: str = ""
+    pub keys: bool = false
+    pub waits: bool = false
+    pub wraps: bool = false
+}
+
+/// The black label with a red edge, for places where the text cannot go inside the box. Its picture has room for the shadow.
+pub struct Label {
+    pub left: i32
+    pub top: i32
+    pub width: i32
+    pub height: i32
+    pub keys: bool
+    waits: bool
+    area: cue.canvas.Box
+    parts: Vec<(cue.letters.Laid, f32, f32, f32)>
+    caps: Vec<cue.ghost.Cap>
+    dots: f32
+    scale: f32
+}
+
+/// The left and bottom edges of a label of this size next to `near`: above it when there is room, always inside `screen`.
+pub fn placed(near: cue.win.Rect, screen: cue.win.Rect, width: i32, height: i32, gap: i32) -> (i32, i32) {
+    let x = std.num.max(screen.left, std.num.min(near.left, screen.right - width))
+    let bottom = if near.top - gap - height >= screen.top { near.top - gap } else { std.num.min(near.bottom + gap + height, screen.bottom) }
+    (x, bottom)
+}
+
+pub fn Label.new(l: cue.letters.Letters, words: Words, near: cue.win.Rect, screen: cue.win.Rect, scale: f32) -> Label needs { cue.com.Ole, std.Unsafe } fails { cue.com.Error } {
+    let plain = cue.letters.Face { family: FAMILY }
+    let bold = cue.letters.Face { family: FAMILY, weight: 600 }
+    let free = cue.letters.Setting {}
+    let caps: Vec<cue.ghost.Cap> = []
+    let x = (ROOM + 11.0) * scale
+    let tab = l.lay("Tab", bold, 12.5 * scale, free)?
+    let cap_wide = tab.width + 16.0 * scale
+    let cap_high = tab.height + 8.0 * scale
+    let caps_from = x
+    if words.keys { x += cap_wide * 2.0 + 14.0 * scale }
+    let dots = x + 3.0 * scale
+    if words.waits { x += 38.0 * scale }
+    let main = l.lay(cue.prompt.one_line(words.text), if words.wraps { plain } else { bold }, SIZE * scale, cue.letters.Setting { wide: if words.wraps { 500.0 * scale } else { 100000.0 } })?
+    let laid: Vec<(cue.letters.Laid, f32, f32)> = [(main, x, 1.0)]
+    x += main.width
+    for (text, before) in [(words.detail.clone(), 9.0f32), (words.count.clone(), 12.0f32)] {
+        if text.is_empty() { continue }
+        let part = l.lay(text, plain, SIZE * scale, free)?
+        laid.push((part, x + before * scale, 0.59))
+        x += before * scale + part.width
+    }
+    let tall = std.f32.max(main.height, cap_high) + 16.0 * scale
+    let area = cue.canvas.Box { left: ROOM * scale, top: ROOM * scale, right: x + 15.0 * scale, bottom: ROOM * scale + tall.ceil() }
+    let middle = (area.top + area.bottom) / 2.0
+    if words.keys {
+        for i in 0..2u64 {
+            let left = (caps_from + i.to_f32() * (cap_wide + 4.0 * scale)).round()
+            caps.push(cue.ghost.Cap { area: cue.canvas.Box { left, top: (middle - cap_high / 2.0).round(), right: left + cap_wide, bottom: (middle + cap_high / 2.0).round() }, label: tab })
+        }
+    } else {
+        tab.drop()
+    }
+    let parts: Vec<(cue.letters.Laid, f32, f32, f32)> = []
+    for (one, from, strength) in laid { parts.push((one, from, (middle - one.height / 2.0).round(), strength)) }
+    let room = (ROOM * scale).to_i32()
+    let (wide, high) = ((area.right - area.left).ceil().to_i32(), tall.ceil().to_i32())
+    let (left, bottom) = placed(near, screen, wide, high, (GAP * scale).to_i32())
+    Label { left: left - room, top: bottom - high - room, width: wide + 2 * room, height: high + 2 * room, keys: words.keys, waits: words.waits, area, parts, caps, dots, scale }
+}
+
+pub fn Label.drop(g: Label) needs { cue.com.Ole, std.Unsafe } {
+    for (one, _, _, _) in g.parts { one.drop() }
+    if g.caps.len() > 0 { g.caps[0].label.drop() }
+}
+
+/// Draws one moment. The words came in at `fresh`, the label at `since`. Tells whether the picture still changes.
+pub fn Label.draw(g: Label, c: cue.canvas.Canvas, since: i64, fresh: i64, now: i64, lit: u64, lit_at: i64) -> bool needs { cue.com.Ole, std.Unsafe } {
+    let grown = cue.motion.settled(since, now, 260)
+    let zoom = 0.96 + 0.04 * grown
+    let still = (1.0 - zoom) / 2.0
+    c.shift(still * g.width.to_f32(), still * g.height.to_f32(), zoom)
+    let scale = g.scale
+    for i in 1..11u64 {
+        let by = i.to_f32() * 1.8 * scale
+        let down = 4.0 * scale
+        c.fill(cue.canvas.Box { left: g.area.left - by, top: g.area.top - by + down, right: g.area.right + by, bottom: g.area.bottom + by + down }, 4.0 * scale + by, cue.canvas.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.04 })
+    }
+    c.fill(g.area, 4.0 * scale, cue.canvas.GROUND)
+    c.outline(g.area, 4.0 * scale, cue.canvas.RED, std.f32.max(1.0, scale.floor()))
+    let red = cue.motion.part(lit_at, now, 90)
+    for i in 0..g.caps.len() { cue.ghost.cap(c, g.caps[i], cue.canvas.INK, cue.canvas.GROUND, if i < lit { red } else { 0.0 }, 2.0 * scale, scale) }
+    if g.waits {
+        for i in 0..3i64 {
+            let up = cue.motion.swing(since + i * 140, now, 420)
+            let left = g.dots + i.to_f32() * 10.0 * scale
+            let top = (g.area.top + g.area.bottom) / 2.0 + (1.5 - 4.0 * up - 3.0) * scale
+            c.fill(cue.canvas.Box { left, top, right: left + 6.0 * scale, bottom: top + 6.0 * scale }, 3.0 * scale, cue.canvas.RED.faded(0.35 + 0.65 * up))
+        }
+    }
+    let seen = cue.motion.settled(fresh, now, 160)
+    let low = 7.0 * scale * (1.0 - cue.motion.settled(fresh, now, 200))
+    for (one, x, y, strength) in g.parts { c.text(one, x, y + low, cue.canvas.INK.faded(strength * seen)) }
+    g.waits || grown < 1.0 || low > 0.0 || (lit > 0 && red < 1.0)
+}

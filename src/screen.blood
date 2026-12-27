@@ -7,61 +7,47 @@ pub shareable extern service Desktop {
     fn open_process(access: u32, inherit: i32, pid: u32) -> u64 = "OpenProcess";
     fn process_path(process: u64, flags: u32, at: u64, mut size: u32) -> i32 = "QueryFullProcessImageNameW";
     fn close(handle: u64) -> i32 = "CloseHandle";
-}
-
-pub struct Focus {
-    pub window: u64
-    pub app: str
-    pub title: str
-    pub text: str
-    pub editable: bool
-    pub password: bool
-    pub bounds: cue.win.Rect
+    fn near(window: u64, how: u32) -> u64 = "GetWindow";
+    fn ask(window: u64, message: u32, w: u64, l: i64, flags: u32, ms: u32, mut answer: u64) -> i64 = "SendMessageTimeoutW";
+    fn pixel(dc: u64, x: i32, y: i32) -> u32 = "GetPixel";
 }
 
 const QUERY_LIMITED: u32 = 0x1000
-const IN_PROCESS_SERVER: u32 = 1
-const APARTMENT: u32 = 2
 const LONGEST_DRAFT: u32 = 8000
-const LONGEST_PAGE: u32 = 40000
+const LONGEST_VIEW: u32 = 20000
+const DEEPEST: u64 = 80
+const PRIVATE_LOOKS: u64 = 600
 
-const AUTOMATION_FROM_WINDOW: u64 = 6
-const AUTOMATION_FOCUSED: u64 = 8
-const AUTOMATION_CONDITION: u64 = 23
-const ELEMENT_FIND: u64 = 5
-const ELEMENT_PROPERTY: u64 = 10
-const ELEMENT_PATTERN: u64 = 16
-const TEXT_DOCUMENT: u64 = 7
-const RANGE_TEXT: u64 = 12
+/// The text box that has the keyboard. Give it back with `drop`.
+pub struct Focus {
+    pub window: u64
+    pub app: str
+    pub url: str
+    pub terminal: bool
+    pub editable: bool
+    pub text: str
+    pub bounds: cue.canvas.Box
+    pub element: cue.automation.Element
+}
 
-const BOUNDS: u32 = 30001
-const CONTROL_TYPE: u32 = 30003
-const IS_PASSWORD: u32 = 30019
-const VALUE_TEXT: u32 = 30045
-const VALUE_READ_ONLY: u32 = 30046
-const TEXT_PATTERN: u32 = 10014
-const EDIT: u32 = 50004
-const DOCUMENT: u32 = 50030
-const DESCENDANTS: u32 = 4
-const VT_I4: u64 = 3
+pub struct Page { pub url: str, pub text: str }
 
-const VT_EMPTY: u16 = 0
-const VT_BSTR: u16 = 8
-const VT_BOOL: u16 = 11
+/// Reads the apps on the screen. One per thread.
+pub struct Reader {
+    pub automation: cue.automation.Automation
+    priv awake: Vec<u64> = []
+    priv hidden: Vec<(u64, bool)> = []
+}
 
-@derive(Copy)
-@repr(C)
-struct Guid { a: u32, b: u16, c: u16, d: [u8; 8] }
+pub fn Reader.new() -> Option<Reader> needs { cue.com.Ole, std.Unsafe } {
+    let .Some(automation) = cue.automation.Automation.new() else { return .None }
+    .Some(Reader { automation })
+}
 
-const AUTOMATION_CLASS: Guid = Guid { a: 0xff48dba4, b: 0x60ef, c: 0x4201, d: [0xaa, 0x87, 0x54, 0x10, 0x3e, 0xef, 0x59, 0x4e] }
-const AUTOMATION: Guid = Guid { a: 0x30cbe57d, b: 0xd9d0, c: 0x452a, d: [0xab, 0x13, 0x7a, 0xc5, 0xac, 0x48, 0x25, 0xee] }
+pub fn Focus.drop(f: Focus) needs { cue.com.Ole, std.Unsafe } { f.element.drop() }
 
-/// The UTF-16 text of `units` units at `at`.
-priv fn wide(at: u64, units: u64) -> str needs { std.Unsafe } {
-    let all: Vec<u16> = Vec.with_capacity(units)
-    let from = std.ffi.Ptr.from_raw<u16>(at)
-    for i in 0..units { all.push(from.read_at(i)) }
-    std.sys.utf16_to_utf8(all) ?? ""
+pub fn Focus.near(f: Focus) -> cue.win.Rect {
+    cue.win.Rect { left: f.bounds.left.to_i32(), top: f.bounds.top.to_i32(), right: f.bounds.right.to_i32(), bottom: f.bounds.bottom.to_i32() }
 }
 
 /// The program's name, without folder or `.exe`.
@@ -71,7 +57,7 @@ pub fn name_of(path: str) -> str {
     if std.text.lower(last).ends_with(".exe") { last[0..last.len() - 4].clone() } else { last.clone() }
 }
 
-priv fn app_of(window: u64) -> str needs { Desktop, cue.com.Ole, std.Unsafe } {
+pub fn app_of(window: u64) -> str needs { Desktop, cue.com.Ole, std.Unsafe } {
     let pid: u32 = 0
     Desktop.window_process(window, mut pid)
     let process = Desktop.open_process(QUERY_LIMITED, 0, pid)
@@ -82,145 +68,161 @@ priv fn app_of(window: u64) -> str needs { Desktop, cue.com.Ole, std.Unsafe } {
     defer cue.com.Ole.free(at)
     let size: u32 = 1024
     if Desktop.process_path(process, 0, at, mut size) == 0 { return "" }
-    name_of(wide(at, size.to_u64()))
+    name_of(cue.win.words(at, size.to_u64()))
 }
 
-priv fn title_of(window: u64) -> str needs { Desktop, cue.com.Ole, std.Unsafe } {
+pub fn title_of(window: u64) -> str needs { Desktop, cue.com.Ole, std.Unsafe } {
     let at = cue.com.Ole.alloc(1024)
     if at == 0 { return "" }
     defer cue.com.Ole.free(at)
     let units = Desktop.title(window, at, 512)
-    wide(at, units.to_u64())
+    cue.win.words(at, units.to_u64())
 }
 
-/// Asks for one object through the out-pointer that is the method's last argument.
-priv fn object_from(from: u64, slot: u64, before: Vec<cue.com.Arg>) -> u64 needs { cue.com.Ole, std.Unsafe } fails { cue.com.Error } {
-    let out = cue.com.Ole.alloc(8)
-    if out == 0 { fail cue.com.Error.OutOfMemory }
-    defer cue.com.Ole.free(out)
-    std.ffi.MutPtr.from_raw<u64>(out).write(0)
-    let args = before.clone()
-    args.push(.Word(out))
-    cue.com.call(from, slot, args)?
-    std.ffi.Ptr.from_raw<u64>(out).read()
+/// The color of one point of the screen.
+pub fn color_at(x: i32, y: i32) -> Option<cue.canvas.Color> needs { Desktop, cue.win.User } {
+    let dc = cue.win.User.dc(0)
+    let color = Desktop.pixel(dc, x, y)
+    cue.win.User.free_dc(0, dc)
+    if color == 0xFFFF_FFFF { .None } else { .Some(cue.canvas.Color.from_windows(color)) }
 }
 
-@derive(Eq)
-enum Property { Empty, Text { text: str }, Number { n: u32 } }
+/// Browsers and Electron apps share their text only once something asks for it.
+priv fn Reader.wake(mut r: Reader, window: u64) needs { Desktop } {
+    if r.awake.contains(window) { return }
+    r.awake.push(window)
+    wake_all(window, 0)
+}
 
-priv fn property(element: u64, id: u32) -> Property needs { cue.com.Ole, std.Unsafe } {
-    let out = cue.com.Ole.alloc(24)
-    if out == 0 { return .Empty }
-    defer cue.com.Ole.free(out)
-    std.ffi.MutPtr.from_raw<u64>(out).write(0)
-    let asked = try {
-        cue.com.call(element, ELEMENT_PROPERTY, [.Int(id), .Word(out)])?
-        true
-    } catch { cue.com.Error.Failed { .. } | cue.com.Error.OutOfMemory => false }
-    if !asked { return .Empty }
-    let kind = std.ffi.Ptr.from_raw<u16>(out).read()
-    let result: Property = if kind == VT_BSTR {
-        let text = std.ffi.Ptr.from_raw<u64>(out + 8).read()
-        Property.Text { text: wide(text, cue.com.Ole.bstr_len(text).to_u64()) }
-    } else if kind == VT_EMPTY {
-        Property.Empty
-    } else if kind == VT_BOOL {
-        Property.Number { n: std.ffi.Ptr.from_raw<u16>(out + 8).read().to_u32() }
-    } else {
-        Property.Number { n: std.ffi.Ptr.from_raw<u32>(out + 8).read() }
+priv fn wake_all(window: u64, depth: u64) needs { Desktop } {
+    let answer: u64 = 0
+    Desktop.ask(window, 0x003D, 0, 1, 2, 300, mut answer)
+    Desktop.ask(window, 0x003D, 0, -4, 2, 300, mut answer)
+    if depth >= 8 { return }
+    let child = Desktop.near(window, 5)
+    while child != 0 {
+        wake_all(child, depth + 1)
+        child = Desktop.near(child, 2)
     }
-    cue.com.Ole.variant_clear(out)
-    result
 }
 
-priv fn text_of(element: u64) -> str needs { cue.com.Ole, std.Unsafe } {
-    if property(element, VALUE_TEXT) is .Text(text) && !text.is_empty() { return text }
-    document_text(element, LONGEST_DRAFT) ?? ""
+priv fn read(e: cue.automation.Element, longest: u32) -> str needs { cue.com.Ole, std.Unsafe } {
+    let .Some(all) = e.whole() else { return e.words(cue.automation.VALUE_TEXT) }
+    defer all.drop()
+    all.text(longest)
 }
 
-priv fn document_text(element: u64, longest: u32) -> str needs { cue.com.Ole, std.Unsafe } fails { cue.com.Error } {
-    let pattern = object_from(element, ELEMENT_PATTERN, [.Int(TEXT_PATTERN)])?
-    if pattern == 0 { return "" }
-    defer cue.com.release(pattern)
-    let range = object_from(pattern, TEXT_DOCUMENT, [])?
-    if range == 0 { return "" }
-    defer cue.com.release(range)
-    let text = object_from(range, RANGE_TEXT, [.Int(longest)])?
-    if text == 0 { return "" }
-    defer cue.com.Ole.free_bstr(text)
-    wide(text, cue.com.Ole.bstr_len(text).to_u64())
+priv fn seen(e: cue.automation.Element) -> str needs { cue.com.Ole, std.Unsafe } {
+    let parts: Vec<str> = []
+    for s in e.visible() {
+        parts.push(s.text(LONGEST_VIEW))
+        s.drop()
+    }
+    std.text.join(parts, "\n")
 }
 
-/// The four numbers UI Automation gives as an array of doubles: left, top, width, height.
-priv fn bounds_of(element: u64) -> cue.win.Rect needs { cue.com.Ole, std.Unsafe } {
-    let none = cue.win.Rect { left: 0, top: 0, right: 0, bottom: 0 }
-    let out = cue.com.Ole.alloc(24)
-    if out == 0 { return none }
-    defer cue.com.Ole.free(out)
-    cue.win.put<u64>(out, 0)
-    let asked = try {
-        cue.com.call(element, ELEMENT_PROPERTY, [.Int(BOUNDS), .Word(out)])?
-        true
-    } catch { cue.com.Error.Failed { .. } | cue.com.Error.OutOfMemory => false }
-    if !asked || cue.win.take<u16>(out) != 0x2005 { return none }
-    let numbers = cue.win.take<u64>(cue.win.take<u64>(out + 8) + 16)
-    let left = cue.win.take<f64>(numbers).to_i32()
-    let top = cue.win.take<f64>(numbers + 8).to_i32()
-    let found = cue.win.Rect { left, top, right: left + cue.win.take<f64>(numbers + 16).to_i32(), bottom: top + cue.win.take<f64>(numbers + 24).to_i32() }
-    cue.com.Ole.variant_clear(out)
-    found
+priv fn can_edit(e: cue.automation.Element) -> bool needs { cue.com.Ole, std.Unsafe } {
+    let no = cue.automation.Property.Number { n: 0 }
+    if e.is_a(cue.automation.EDIT) || e.property(cue.automation.VALUE_READ_ONLY) == no { return true }
+    let .Some(all) = e.whole() else { return false }
+    defer all.drop()
+    all.attribute(cue.automation.TEXT_READ_ONLY) == no
 }
 
-/// The text of the page or conversation in `window`, or nothing if the app does not share it.
-pub fn page(automation: u64, window: u64) -> str needs { cue.com.Ole, std.Unsafe } {
-    page_text(automation, window) ?? ""
+priv fn address(e: cue.automation.Element) -> str needs { cue.com.Ole, std.Unsafe } {
+    let value = e.words(cue.automation.VALUE_TEXT)
+    if std.text.lower(value).starts_with("http") { value } else { "" }
 }
 
-priv fn page_text(automation: u64, window: u64) -> str needs { cue.com.Ole, std.Unsafe } fails { cue.com.Error } {
-    let root = object_from(automation, AUTOMATION_FROM_WINDOW, [.Word(window)])?
-    if root == 0 { return "" }
-    defer cue.com.release(root)
-    let wanted = cue.com.Ole.alloc(24)
-    if wanted == 0 { fail cue.com.Error.OutOfMemory }
-    defer cue.com.Ole.free(wanted)
-    cue.win.put<u64>(wanted, VT_I4)
-    cue.win.put<u64>(wanted + 8, DOCUMENT.to_u64())
-    let condition = object_from(automation, AUTOMATION_CONDITION, [.Int(CONTROL_TYPE), .Word(wanted)])?
-    if condition == 0 { return "" }
-    defer cue.com.release(condition)
-    let document = object_from(root, ELEMENT_FIND, [.Int(DESCENDANTS), .Word(condition)])?
-    if document == 0 { return "" }
-    defer cue.com.release(document)
-    document_text(document, LONGEST_PAGE)?
+/// Calls `see` on `e` and on everything around it, from the inside out.
+pub fn Reader.outwards(r: Reader, e: cue.automation.Element, see: (cue.automation.Element) -> ()) needs { cue.com.Ole, std.Unsafe } {
+    see(e)
+    let at = r.automation.parent(e)
+    for _ in 0..DEEPEST {
+        let .Some(one) = at else { return }
+        see(one)
+        at = r.automation.parent(one)
+        one.drop()
+    }
+    if at is .Some(one) { one.drop() }
 }
 
-/// What has the keyboard now. Nothing is read from a password box.
-pub fn focused(automation: u64) -> Option<Focus> needs { Desktop, cue.com.Ole, std.Unsafe } {
+/// The address of the page around `e`: the outermost one, not a frame inside it.
+priv fn Reader.url_around(r: Reader, e: cue.automation.Element) -> str needs { cue.com.Ole, std.Unsafe } {
+    let url = ""
+    r.outwards(e, { one =>
+        if one.is_a(cue.automation.DOCUMENT) {
+            let found = address(one)
+            if !found.is_empty() { url = found }
+        }
+    })
+    url
+}
+
+/// What has the keyboard now. Nothing for a password box or an app the user left out.
+pub fn Reader.focused(mut r: Reader, s: cue.settings.Settings) -> Option<Focus> needs { Desktop, cue.com.Ole, std.Unsafe } {
     let window = Desktop.foreground()
     if window == 0 { return .None }
-    let element = try { object_from(automation, AUTOMATION_FOCUSED, [])? } catch { cue.com.Error.Failed { .. } | cue.com.Error.OutOfMemory => 0 }
-    if element == 0 { return .None }
-    defer cue.com.release(element)
-    let password = property(element, IS_PASSWORD) != Property.Number { n: 0 }
-    let editable = property(element, VALUE_READ_ONLY) == Property.Number { n: 0 } || property(element, CONTROL_TYPE) == Property.Number { n: EDIT }
+    let app = app_of(window)
+    if app.is_empty() || cue.settings.named(s.excluded_apps, app) { return .None }
+    r.wake(window)
+    let .Some(element) = r.automation.focused() else { return .None }
+    if element.property(cue.automation.IS_PASSWORD) != (cue.automation.Property.Number { n: 0 }) {
+        element.drop()
+        return .None
+    }
+    let terminal = cue.settings.named(s.terminal_apps, app)
     .Some(Focus {
-        window, password, editable
-        bounds: bounds_of(element)
-        app: app_of(window)
-        title: title_of(window)
-        text: if password { "" } else { text_of(element) }
+        window, app, terminal, element
+        url: if terminal { "" } else { r.url_around(element) }
+        text: if terminal { seen(element) } else { read(element, LONGEST_DRAFT) }
+        editable: can_edit(element)
+        bounds: element.bounds()
     })
 }
 
-/// The desktop's accessibility service, or `0` if Windows refuses it.
-pub fn automation() -> u64 needs { cue.com.Ole, std.Unsafe } {
-    cue.com.Ole.co_initialize(0, APARTMENT)
-    let at = cue.com.Ole.alloc(40)
-    if at == 0 { return 0 }
-    defer cue.com.Ole.free(at)
-    std.ffi.MutPtr.from_raw<Guid>(at).write(AUTOMATION_CLASS)
-    std.ffi.MutPtr.from_raw<Guid>(at + 16).write(AUTOMATION)
-    std.ffi.MutPtr.from_raw<u64>(at + 32).write(0)
-    if cue.com.Ole.create(at, 0, IN_PROCESS_SERVER, at + 16, at + 32) < 0 { return 0 }
-    std.ffi.Ptr.from_raw<u64>(at + 32).read()
+/// The biggest page in `window`, or nothing if the app shares none.
+pub fn Reader.page(mut r: Reader, window: u64, longest: u32) -> Option<Page> needs { Desktop, cue.com.Ole, std.Unsafe } {
+    r.wake(window)
+    let .Some(root) = r.automation.of_window(window) else { return .None }
+    defer root.drop()
+    let all = r.automation.documents_in(root)
+    let best: Option<cue.automation.Element> = .None
+    let most: f32 = 0.0
+    for e in all {
+        let b = e.bounds()
+        let size = (b.right - b.left) * (b.bottom - b.top)
+        if size > most {
+            most = size
+            best = .Some(e)
+        }
+    }
+    let page: Option<Page> = .None
+    if best is .Some(e) {
+        let url = address(e)
+        page = .Some(Page { url: if url.is_empty() { r.url_around(e) } else { url }, text: read(e, longest) })
+    }
+    for e in all { e.drop() }
+    page
+}
+
+/// Tells whether a browser window is a private one. When it cannot be read, it counts as private.
+pub fn Reader.is_private(mut r: Reader, window: u64) -> bool needs { Desktop, cue.com.Ole, std.Unsafe } {
+    if cue.privacy.is_private_window(title_of(window)) { return true }
+    for (known, answer) in r.hidden { if known == window { return answer } }
+    let .Some(root) = r.automation.of_window(window) else { return true }
+    let found = cue.privacy.is_private_window(root.words(cue.automation.NAME))
+    let queue: Vec<cue.automation.Element> = [root]
+    let next: u64 = 0
+    while !found && next < queue.len() && next < PRIVATE_LOOKS {
+        for child in r.automation.children(queue[next]) {
+            let inside = !child.is_a(cue.automation.DOCUMENT) && !child.is_a(cue.automation.TAB_ITEM)
+            if inside && child.is_a(cue.automation.BUTTON) && cue.privacy.is_private_window(child.words(cue.automation.NAME)) { found = true }
+            if inside { queue.push(child) } else { child.drop() }
+        }
+        next += 1
+    }
+    for e in queue { e.drop() }
+    r.hidden.push((window, found))
+    found
 }

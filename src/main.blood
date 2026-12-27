@@ -1,26 +1,35 @@
 namespace cue
 
 pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
-    if std.sys.Env.arg(0) is .Some(word) && word == "read" {
-        let sizes = provide { std.Unsafe, cue.com.Ole, cue.screen.Desktop } { seen() }
+    let word = std.sys.Env.arg(0) ?? ""
+    if word == "read" {
+        let sizes = provide { std.Unsafe, std.sys.Host, cue.canvas.Direct, cue.view.Displays, cue.win.User, cue.win.Kernel, cue.com.Ole, cue.screen.Desktop } { seen() }
         std.sys.Stdio.write_out("$sizes\n")?
         return
     }
-    if std.sys.Env.arg(0) is .Some(word) && word == "ask" {
-        let answer = provide { std.sys.Host } { cue.app.tried(std.sys.Env.arg(1) ?? "") }
-        std.sys.Stdio.write_out("$answer\n")?
+    if word == "draw" {
+        let done = provide { std.Unsafe, std.sys.Host, cue.canvas.Direct, cue.view.Displays, cue.win.Gdi, cue.win.Kernel, cue.com.Ole } { cue.preview.run(std.sys.Env.arg(1) ?? ".", cue.worker.own_font()) }
+        std.sys.Stdio.write_out("$done\n")?
         return
     }
-    provide { std.Unsafe, cue.win.User, cue.win.Gdi, cue.win.Kernel, cue.com.Ole, cue.tray.Shell, cue.app.Callbacks } {
+    provide { std.Unsafe, std.sys.Host, cue.win.User, cue.win.Gdi, cue.win.Kernel, cue.canvas.Direct, cue.view.Displays, cue.com.Ole, cue.tray.Shell, cue.app.Windows, cue.keyboard.Callbacks, cue.worker.Threads } {
         if cue.app.run() is .Some(why) { cue.tray.warn(why) }
     }
 }
 
-/// What Cue can see of the text box in front: sizes only, never its text.
-priv fn seen() -> str needs { std.Unsafe, cue.com.Ole, cue.screen.Desktop } {
-    let automation = cue.screen.automation()
-    if automation == 0 { return "no accessibility service" }
-    let .Some(f) = cue.screen.focused(automation) else { return "nothing has the keyboard" }
-    let b = f.bounds
-    "app=${f.app} text=${f.text.len()} page=${cue.screen.page(automation, f.window).len()} editable=${f.editable} password=${f.password} at ${b.left},${b.top} ${b.right},${b.bottom}"
+/// What Cue can see of the text box in front: sizes and fonts only, never its text.
+priv fn seen() -> str needs { std.Unsafe, std.sys.Env, std.sys.Fs, cue.canvas.Direct, cue.view.Displays, cue.win.User, cue.win.Kernel, cue.com.Ole, cue.screen.Desktop } {
+    cue.win.User.dpi_aware(-4)
+    let .Some(reader) = cue.screen.Reader.new() else { return "no accessibility service" }
+    let .Some(letters) = cue.letters.Letters.new(cue.worker.own_font()) else { return "no DirectWrite" }
+    let settings = cue.settings.load(cue.worker.home())
+    let .Some(f) = reader.focused(settings) else { return "nothing has the keyboard" }
+    defer f.drop()
+    let page = if reader.page(f.window, 40_000) is .Some(p) { p.text.len() } else { 0 }
+    let finder = cue.caret.Finder.new(letters)
+    let caret = try {
+        let c = finder.find(reader, f)?
+        "caret at ${c.x},${c.top} height ${c.height} in ${c.face.family} ${c.size} weight ${c.face.weight} line ${c.line}, back light ${c.back.light()}, scale ${c.scale}"
+    } catch { cue.caret.Unknown { why } => "no caret: $why" }
+    "app=${f.app} text=${f.text.len()} page=$page editable=${f.editable} terminal=${f.terminal}\n$caret"
 }

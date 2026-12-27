@@ -1,0 +1,5 @@
+namespace cue.privacy
+pub fn is_private_window(label: str) -> bool { std.text.lower(label).contains("incognito") }
+pub fn host_is(host: str, name: str) -> bool { host == name }
+pub fn host_of(url: str) -> str { url.clone() }
+pub fn clean_url(url: str, s: cue.settings.Settings) -> Option<str> { .Some(url.clone()) }

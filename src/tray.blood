@@ -21,7 +21,6 @@ pub shareable extern service Shell {
     fn read_value(root: u64, key: u64, name: u64, flags: u32, kind: u64, data: u64, size: u64) -> i32 = "RegGetValueW";
     fn write_value(root: u64, key: u64, name: u64, kind: u32, data: u64, size: u32) -> i32 = "RegSetKeyValueW";
     fn delete_value(root: u64, key: u64, name: u64) -> i32 = "RegDeleteKeyValueW";
-    fn own_path(module: u64, at: u64, units: u32) -> u32 = "GetModuleFileNameW";
 }
 
 @derive(Copy)
@@ -29,7 +28,7 @@ pub shareable extern service Shell {
 pub struct Point { pub x: i32, pub y: i32 }
 
 @derive(Copy, Eq)
-pub enum Choice { Nothing, Pause, Start, Settings, Exit }
+pub enum Choice { Nothing, Pause, Start, Settings, Restart, Forget, Exit }
 
 pub const CLICKED: u32 = 0x8005
 
@@ -96,35 +95,39 @@ pub fn add(window: u64, picture: u64, paused: bool) needs { Shell, cue.com.Ole, 
 pub fn change(window: u64, picture: u64, paused: bool) needs { Shell, cue.com.Ole, std.Unsafe } { tell(1, window, picture, tip(paused)) }
 pub fn remove(window: u64) needs { Shell, cue.com.Ole, std.Unsafe } { tell(2, window, 0, "") }
 
-pub fn tip(paused: bool) -> str { if paused { "Cue in Blood (paused)" } else { "Cue in Blood" } }
+pub fn tip(paused: bool) -> str { if paused { "Cue (paused)" } else { "Cue" } }
 
 pub fn starts_with_windows() -> bool needs { Shell, cue.com.Ole, std.Unsafe } {
     lent(RUN_KEY, { key => lent(RUN_NAME, { name => Shell.read_value(USER_ROOT, key, name, 2, 0, 0, 0) }) }) == 0
 }
 
 /// Turns starting with Windows on or off, for this user only.
-pub fn start_with_windows(module: u64, on: bool) needs { Shell, cue.com.Ole, std.Unsafe } {
+pub fn start_with_windows(on: bool) needs { Shell, cue.win.Kernel, cue.com.Ole, std.Unsafe } {
     if !on {
         let _ = lent(RUN_KEY, { key => lent(RUN_NAME, { name => Shell.delete_value(USER_ROOT, key, name) }) })
         return
     }
-    let at = cue.com.Ole.alloc(2048)
-    if at == 0 { return }
-    defer cue.com.Ole.free(at)
-    cue.win.put<u16>(at, 0x22)
-    let units = Shell.own_path(module, at + 2, 1000).to_u64()
-    cue.win.put<u16>(at + 2 + units * 2, 0x22)
-    cue.win.put<u16>(at + 4 + units * 2, 0)
-    let size = ((units + 3) * 2).to_u32()
-    let _ = lent(RUN_KEY, { key => lent(RUN_NAME, { name => Shell.write_value(USER_ROOT, key, name, 1, at, size) }) })
+    let command = "\"${cue.win.own_path()}\""
+    let size = ((std.utf16.utf8_to_utf16(command).len() + 1) * 2).to_u32()
+    let _ = lent(RUN_KEY, { key => lent(RUN_NAME, { name => lent(command, { at => Shell.write_value(USER_ROOT, key, name, 1, at, size) }) }) })
 }
 
-pub fn open_settings() needs { Shell, cue.com.Ole, std.Unsafe } {
-    let _ = lent("notepad.exe", { program => lent("%LOCALAPPDATA%\\Cue\\settings.json", { file => Shell.open(0, 0, program, file, 0, 1).to_i32() }) })
+pub fn open_settings(path: str) needs { Shell, cue.com.Ole, std.Unsafe } {
+    let _ = lent("notepad.exe", { program => lent("\"$path\"", { file => Shell.open(0, 0, program, file, 0, 1).to_i32() }) })
+}
+
+/// Starts a new copy of this program.
+pub fn start_again() needs { Shell, cue.win.Kernel, cue.com.Ole, std.Unsafe } {
+    let _ = lent(cue.win.own_path(), { program => Shell.open(0, 0, program, 0, 0, 1).to_i32() })
+}
+
+/// Asks before something that cannot be undone.
+pub fn sure(question: str) -> bool needs { Shell, cue.com.Ole, std.Unsafe } {
+    lent(question, { words => lent("Cue", { title => Shell.say(0, words, title, 0x31) }) }) == 1
 }
 
 pub fn warn(text: str) needs { Shell, cue.com.Ole, std.Unsafe } {
-    let _ = lent(text, { words => lent("Cue in Blood", { title => Shell.say(0, words, title, 0x30) }) })
+    let _ = lent(text, { words => lent("Cue", { title => Shell.say(0, words, title, 0x30) }) })
 }
 
 priv fn item(menu: u64, id: u64, checked: bool, text: str) needs { Shell, cue.com.Ole, std.Unsafe } {
@@ -137,9 +140,12 @@ pub fn ask(window: u64, paused: bool) -> Choice needs { Shell, cue.com.Ole, std.
     if menu == 0 { return .Nothing }
     item(menu, 1, paused, "Pause")
     item(menu, 2, starts_with_windows(), "Start with Windows")
-    item(menu, 3, false, "Open settings")
     Shell.add(menu, 0x800, 0, 0)
-    item(menu, 4, false, "Exit")
+    item(menu, 3, false, "Open settings")
+    item(menu, 4, false, "Restart to apply settings")
+    item(menu, 5, false, "Forget everything…")
+    Shell.add(menu, 0x800, 0, 0)
+    item(menu, 6, false, "Exit")
     let at = Point { x: 0, y: 0 }
     Shell.cursor(mut at)
     Shell.front(window)
@@ -149,7 +155,9 @@ pub fn ask(window: u64, paused: bool) -> Choice needs { Shell, cue.com.Ole, std.
         1 => .Pause
         2 => .Start
         3 => .Settings
-        4 => .Exit
+        4 => .Restart
+        5 => .Forget
+        6 => .Exit
         _ => .Nothing
     }
 }

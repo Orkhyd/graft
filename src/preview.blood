@@ -1,0 +1,54 @@
+namespace cue.preview
+
+/// Draws what Cue can show into picture files in `folder`, to look at it without an app or a keyboard.
+pub fn run(folder: str, font: str) -> str needs { std.sys.Fs, cue.canvas.Direct, cue.view.Displays, cue.win.Gdi, cue.com.Ole, std.Unsafe } {
+    let .Some(canvas) = cue.canvas.Canvas.new(0) else { return "no Direct2D" }
+    let .Some(letters) = cue.letters.Letters.new(font) else { return "no DirectWrite" }
+    let grey = cue.canvas.Color { r: 0.1, g: 0.1, b: 0.11 }
+    let sides: [(str, f32, cue.ghost.Words, i64, u64); 6] = [
+        ("short", 180.0, cue.ghost.Words.Offer { text: " and send it before noon", aside: "", hint: "↵ send" }, 2000, 0)
+        ("reveal", 180.0, cue.ghost.Words.Offer { text: " and send it before noon", aside: "", hint: "↵ send" }, 90, 0)
+        ("long", 180.0, cue.ghost.Words.Offer { text: " and then look at the reasons why the second build is so much slower than the first one, écris-le en français aussi 🙂", aside: "", hint: "↵ send" }, 2000, 1)
+        ("link", 180.0, cue.ghost.Words.Offer { text: " → Pure Blood SQLite", aside: "github.com  ↓ 1/3", hint: "" }, 2000, 2)
+        ("dots", 180.0, cue.ghost.Words.Waiting, 700, 0)
+        ("written", 180.0, cue.ghost.Words.Written { text: " and send it before noon" }, 2000, 2)
+    ]
+    for (name, x, words, at, lit) in sides {
+        let area = cue.canvas.Box { left: 0.0, top: 0.0, right: 640.0, bottom: 90.0 }
+        let caret = cue.ghost.Caret { area, x, top: 12.0, height: 20.0, face: cue.letters.Face { family: "Inter Variable" }, size: 16.0, line: 24.0, ink: .None, back: grey, scale: 1.0 }
+        let .Some(ghost) = (try cue.ghost.Ghost.new(letters, caret, words, 1.0)).ok() else { return "cannot lay out $name" }
+        defer ghost.drop()
+        if !canvas.begin(ghost.width, ghost.height) { return "cannot draw" }
+        ghost.draw(canvas, 0, at, lit, 0)
+        canvas.end()
+        save(canvas, "$folder\\$name.bmp")
+    }
+    let screen = cue.win.Rect { left: 0, top: 0, right: 1920, bottom: 1080 }
+    let near = cue.win.Rect { left: 200, top: 700, right: 900, bottom: 760 }
+    let labels: [(str, cue.label.Words, u64); 4] = [
+        ("label-suggest", cue.label.Words { text: "and then look at the reasons why the second build is so much slower than the first one", detail: "↵ send", keys: true, wraps: true }, 0)
+        ("label-link", cue.label.Words { text: "Pure Blood SQLite", detail: "github.com", count: "↓ 1/3", keys: true }, 1)
+        ("label-waits", cue.label.Words { text: "Claude is writing", waits: true }, 0)
+        ("label-says", cue.label.Words { text: "Start Claude Code or Codex here first." }, 0)
+    ]
+    for (name, words, lit) in labels {
+        let .Some(label) = (try cue.label.Label.new(letters, words, near, screen, 1.0)).ok() else { return "cannot lay out $name" }
+        defer label.drop()
+        if !canvas.begin(label.width, label.height) { return "cannot draw" }
+        label.draw(canvas, 0, 0, 2000, lit, 0)
+        canvas.end()
+        save(canvas, "$folder\\$name.bmp")
+    }
+    "drawn"
+}
+
+priv fn save(c: cue.canvas.Canvas, path: str) needs { std.sys.Fs, std.Unsafe } {
+    let size = c.width.to_u64() * c.height.to_u64() * 4
+    let all: Vec<u8> = Vec.with_capacity(size + 54)
+    let head: [u32; 13] = [(size + 54).to_u32(), 0, 54, 40, c.width.to_u32(), (-c.height).to_u32(), 1 | (32 << 16), 0, size.to_u32(), 0, 0, 0, 0]
+    all.push(0x42)
+    all.push(0x4D)
+    for one in head { for i in 0..4u32 { all.push(((one >> (i * 8)) & 0xFF).to_u8()) } }
+    for i in 0..size { all.push(cue.win.take<u8>(c.bits + i)) }
+    let _ = (try std.sys.Fs.write(path, all)).ok()
+}

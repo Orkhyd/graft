@@ -1,0 +1,202 @@
+namespace cue.caret
+
+const KNOWN_MS: i64 = 30_000
+const LOOK_MS: i64 = 350
+const LONGEST: u32 = 9000
+
+struct Ratio { window: u64, family: str, value: f32, at: i64 }
+
+struct Style { face: cue.letters.Face, points: f32, ink: Option<cue.canvas.Color> }
+
+/// Finds where the next letter goes. It remembers how much each window enlarges its fonts.
+pub struct Finder { letters: cue.letters.Letters, ratios: Vec<Ratio> = [] }
+
+pub fn Finder.new(letters: cue.letters.Letters) -> Finder { Finder { letters } }
+
+/// Tells whether an app may show fonts this many times their size in points: not a wrong measure.
+pub fn likely(ratio: f32, scale: f32) -> bool { ratio / scale > 0.65 && ratio / scale < 4.0 }
+
+/// The distance between two lines of text `height` high whose tops are `tops`, or `0`.
+pub fn line_step(tops: Vec<f32>, height: f32) -> f32 {
+    let best: f32 = 0.0
+    for a in tops {
+        for b in tops {
+            let step = b - a
+            if step >= height * 0.9 && step < height * 2.2 && (best == 0.0 || step < best) { best = step }
+        }
+    }
+    best
+}
+
+priv fn number(p: cue.automation.Property, normal: f32) -> f32 {
+    match p {
+        .Real { x } => x.to_f32()
+        .Number { n } => n.to_f32()
+        .Empty | .Text { .. } => normal
+    }
+}
+
+priv fn style(s: cue.automation.Span) -> Style needs { cue.com.Ole, std.Unsafe } {
+    let family = if s.attribute(cue.automation.FONT_NAME) is .Text { text } { text } else { "" }
+    let points = number(s.attribute(cue.automation.FONT_SIZE), 10.5)
+    let weight = number(s.attribute(cue.automation.FONT_WEIGHT), 400.0)
+    let ink: Option<cue.canvas.Color> = if s.attribute(cue.automation.FONT_COLOR) is .Number { n } { .Some(cue.canvas.Color.from_windows(n)) } else { .None }
+    Style {
+        face: cue.letters.Face { family, weight: if weight >= 100.0 && weight <= 900.0 { weight.to_u32() } else { 400 }, italic: s.attribute(cue.automation.FONT_ITALIC) == cue.automation.Property.Number { n: 1 } }
+        points: if points > 3.0 && points < 200.0 { points } else { 10.5 }
+        ink
+    }
+}
+
+/// The size in pixels of a piece of text that is on one line, or `0`.
+priv fn Finder.measured(f: Finder, piece: cue.automation.Span, style: Style, scale: f32) -> f32 needs { cue.com.Ole, std.Unsafe } {
+    let text = piece.text(LONGEST)
+    if text.len() < 4 || text != text.trim() || text.contains("\n") || text.contains("\r") { return 0.0 }
+    let lines = piece.lines()
+    if lines.len() != 1 { return 0.0 }
+    let size = f.letters.fit(text, lines[0].right - lines[0].left, style.face)
+    if size > 0.0 && likely(size / style.points, scale) { size } else { 0.0 }
+}
+
+priv fn Finder.remember(mut f: Finder, window: u64, family: str, value: f32, now: i64) {
+    f.ratios.retain { r => r.window != window || r.family != family }
+    f.ratios.push(Ratio { window, family: family.clone(), value, at: now })
+}
+
+/// The size that `style` has on the screen, learned from other text of the same page when this box has too little.
+priv fn Finder.learned(mut f: Finder, r: cue.screen.Reader, window: u64, e: cue.automation.Element, style: Style, scale: f32) -> f32 needs { cue.win.Kernel, cue.com.Ole, std.Unsafe } {
+    let now = cue.win.Kernel.ticks().to_i64()
+    for one in f.ratios {
+        if one.window == window && one.family == style.face.family && now - one.at < KNOWN_MS { return one.value * style.points }
+    }
+    let found = f.around(r, e, style.face.family, scale)
+    found.sort_by({ a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+    let value = if found.len() < 2 { 96.0 / 72.0 * scale } else { found[found.len() / 2] }
+    f.remember(window, style.face.family, value, now)
+    value * style.points
+}
+
+priv fn Finder.around(f: Finder, r: cue.screen.Reader, e: cue.automation.Element, family: str, scale: f32) -> Vec<f32> needs { cue.win.Kernel, cue.com.Ole, std.Unsafe } {
+    let found: Vec<f32> = []
+    let visible: Vec<cue.automation.Span> = []
+    r.outwards(e, { one =>
+        if one.is_a(cue.automation.DOCUMENT) {
+            for s in visible { s.drop() }
+            visible = one.visible()
+        }
+    })
+    let until = cue.win.Kernel.ticks().to_i64() + LOOK_MS
+    for s in visible {
+        s.widen(.Format)
+        for _ in 0..150u64 {
+            if found.len() >= 4 || cue.win.Kernel.ticks().to_i64() > until { break }
+            let text = s.text(LONGEST)
+            if text.len() >= 6 && text.len() < 200 {
+                let look = style(s)
+                if look.face.family == family {
+                    let size = f.measured(s, look, scale)
+                    if size > 0.0 { found.push(size / look.points) }
+                }
+            }
+            if s.go(.Format, 1) == 0 { break }
+        }
+        s.drop()
+    }
+    found
+}
+
+/// The grey hint an empty box shows, when it is a text of its own next to the box.
+priv fn hint_in(r: cue.screen.Reader, e: cue.automation.Element, area: cue.canvas.Box) -> Option<cue.canvas.Box> needs { cue.com.Ole, std.Unsafe } {
+    let .Some(around) = r.automation.parent(e) else { return .None }
+    defer around.drop()
+    let found: Option<cue.canvas.Box> = .None
+    for one in r.automation.texts_in(around) {
+        let b = one.bounds()
+        let high = b.bottom - b.top
+        if found.is_none() && high >= 8.0 && high < 60.0 && b.left >= area.left - 2.0 && b.left < area.left + 24.0 && b.top >= area.top - 2.0 && b.bottom <= area.bottom + 2.0 { found = .Some(b) }
+        one.drop()
+    }
+    found
+}
+
+/// Where the user would go on typing in `focus`, or why Cue cannot tell. Then the label is used.
+pub fn Finder.find(mut f: Finder, r: cue.screen.Reader, focus: cue.screen.Focus) -> cue.ghost.Caret needs { cue.view.Displays, cue.screen.Desktop, cue.win.User, cue.win.Kernel, cue.com.Ole, std.Unsafe } fails { Unknown } {
+    if focus.terminal { fail Unknown { why: "a terminal" } }
+    let .Some(all) = focus.element.whole() else { fail Unknown { why: "no text" } }
+    defer all.drop()
+    let selection = focus.element.selection()
+    let found = try f.at_end(r, focus, all, selection)
+    for s in selection { s.drop() }
+    found?
+}
+
+pub struct Unknown { pub why: str }
+
+priv fn Finder.at_end(mut f: Finder, r: cue.screen.Reader, focus: cue.screen.Focus, all: cue.automation.Span, selection: Vec<cue.automation.Span>) -> cue.ghost.Caret needs { cue.view.Displays, cue.screen.Desktop, cue.win.User, cue.win.Kernel, cue.com.Ole, std.Unsafe } fails { Unknown } {
+    let area = focus.bounds
+    let empty = all.text(LONGEST).trim().is_empty()
+    if area.right - area.left < 120.0 { fail Unknown { why: "a narrow box" } }
+    if !empty && selection.len() != 1 { fail Unknown { why: "no single cursor" } }
+    let (_, scale) = cue.view.screen_at(((area.left + area.right) / 2.0).to_i32(), ((area.top + area.bottom) / 2.0).to_i32())
+    let place = if empty { f.in_empty(r, focus, all, scale) } else { f.after_text(r, focus, all, selection[0], scale)? }
+    let (x, top, height, size, line, look) = place
+    if top < area.top - 4.0 || top > area.bottom || x < area.left - 4.0 || x > area.right + 4.0 { fail Unknown { why: "outside its box" } }
+    let .Some(back) = cue.screen.color_at(area.right.to_i32() - 3, (top + height / 2.0).to_i32()) else { fail Unknown { why: "no color" } }
+    cue.ghost.Caret { area, x, top, height, face: look.face, size, line, ink: look.ink, back, scale }
+}
+
+priv fn Finder.in_empty(mut f: Finder, r: cue.screen.Reader, focus: cue.screen.Focus, all: cue.automation.Span, scale: f32) -> (f32, f32, f32, f32, f32, Style) needs { cue.win.Kernel, cue.com.Ole, std.Unsafe } {
+    let look = style(all)
+    let size = f.learned(r, focus.window, focus.element, look, scale)
+    let area = focus.bounds
+    let own = all.lines()
+    let first = if own.is_empty() { hint_in(r, focus.element, area) } else { Option.Some(own[own.len() - 1]) }
+    let (x, top, height) = match first {
+        .Some(b) => (b.left, b.top, b.bottom - b.top)
+        .None => (area.left, area.top, std.f32.min(area.bottom - area.top, size * 1.5))
+    }
+    (x, top, height, size, 0.0, move look)
+}
+
+priv fn Finder.after_text(mut f: Finder, r: cue.screen.Reader, focus: cue.screen.Focus, all: cue.automation.Span, cursor: cue.automation.Span, scale: f32) -> (f32, f32, f32, f32, f32, Style) needs { cue.win.Kernel, cue.com.Ole, std.Unsafe } fails { Unknown } {
+    let .Some(rest) = cursor.duplicate() else { fail Unknown { why: "no cursor" } }
+    defer rest.drop()
+    rest.join(.Last, all, .Last)
+    if !cursor.text(LONGEST).is_empty() { fail Unknown { why: "a selection" } }
+    if !rest.text(LONGEST).trim().is_empty() { fail Unknown { why: "text after the cursor" } }
+    let .Some(before) = cursor.duplicate() else { fail Unknown { why: "no cursor" } }
+    defer before.drop()
+    let last: Option<cue.canvas.Box> = .None
+    let spaces: f32 = 0.0
+    let look: Option<Style> = .None
+    for i in 0..3u64 {
+        if before.stretch(.First, .Character, -1) != -1 || before.text(LONGEST).contains("\n") { fail Unknown { why: "a new line before the cursor" } }
+        if look.is_none() { look = .Some(style(before)) }
+        let lines = before.lines()
+        if !lines.is_empty() {
+            last = .Some(lines[lines.len() - 1])
+            spaces = i.to_f32() * 0.22
+            break
+        }
+    }
+    let .Some(end) = last else { fail Unknown { why: "no place for the last letter" } }
+    let .Some(style) = look else { fail Unknown { why: "no font" } }
+    let height = end.bottom - end.top
+    let size: f32 = 0.0
+    for count in [24i32, 12, 6] {
+        if size > 0.0 { break }
+        if cursor.duplicate() is .Some(piece) {
+            piece.stretch(.First, .Character, -count)
+            size = f.measured(piece, style, scale)
+            piece.drop()
+        }
+    }
+    if size > 0.0 {
+        f.remember(focus.window, style.face.family, size / style.points, cue.win.Kernel.ticks().to_i64())
+    } else {
+        size = f.learned(r, focus.window, focus.element, style, scale)
+    }
+    let tops: Vec<f32> = []
+    for one in all.lines() { if one.bottom - one.top - height < 3.0 && height - (one.bottom - one.top) < 3.0 { tops.push(one.top) } }
+    (end.right + spaces * height, end.top, height, size, line_step(tops, height), move style)
+}

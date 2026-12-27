@@ -9,38 +9,85 @@ pub shareable extern service Ole {
     fn bstr_len(text: u64) -> u32 = "SysStringLen";
     fn free_bstr(text: u64) = "SysFreeString";
     fn variant_clear(at: u64) -> i32 = "VariantClear";
+    fn drop_list(list: u64) -> i32 = "SafeArrayDestroy";
 }
+
+@derive(Copy)
+@repr(C)
+pub struct Guid { pub a: u32, pub b: u16, pub c: u16, pub d: [u8; 8] }
 
 @derive(Copy)
 pub enum Error { Failed { code: i32 }, OutOfMemory }
 
 @derive(Copy)
-pub enum Arg { Int(u32), Word(u64) }
+pub enum Arg { Int(u32), Word(u64), Real(f32) }
 
 const CDECL_ON_X64: u32 = 4
 const VT_I4: u16 = 3
 const VT_I8: u16 = 20
+const VT_R4: u16 = 4
 const SLOT_RELEASE: u64 = 2
-const MAX_ARGS: u64 = 6
-const FRAME_BYTES: u64 = 256
+const SLOT_QUERY: u64 = 0
+const MAX_ARGS: u64 = 9
+const FRAME_BYTES: u64 = 352
 
 priv fn poke(at: u64, value: u64) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(at).write(value) }
 
 /// Calls method number `slot` of `object`'s table.
 pub fn call(object: u64, slot: u64, args: Vec<Arg>) needs { Ole, std.Unsafe } fails { Error } {
+    let answer = invoked(object, slot, args)?
+    if answer < 0 { fail Error.Failed { code: answer } }
+}
+
+/// Calls a method that answers nothing, or whose answer does not matter.
+pub fn tell(object: u64, slot: u64, args: Vec<Arg>) needs { Ole, std.Unsafe } {
+    let _ = (try invoked(object, slot, args)).ok()
+}
+
+/// Asks for one object through the out-pointer that is the method's last argument.
+pub fn object_from(from: u64, slot: u64, before: Vec<Arg>) -> u64 needs { Ole, std.Unsafe } fails { Error } {
+    let out = Ole.alloc(8)
+    if out == 0 { fail Error.OutOfMemory }
+    defer Ole.free(out)
+    poke(out, 0)
+    let args = before.clone()
+    args.push(.Word(out))
+    call(from, slot, args)?
+    std.ffi.Ptr.from_raw<u64>(out).read()
+}
+
+/// The same object behind another of its interfaces, or `0`.
+pub fn as_other(object: u64, id: Guid) -> u64 needs { Ole, std.Unsafe } {
+    let at = Ole.alloc(16)
+    if at == 0 { return 0 }
+    defer Ole.free(at)
+    std.ffi.MutPtr.from_raw<Guid>(at).write(id)
+    (try object_from(object, SLOT_QUERY, [.Word(at)])).ok() ?? 0
+}
+
+priv fn invoked(object: u64, slot: u64, args: Vec<Arg>) -> i32 needs { Ole, std.Unsafe } fails { Error } {
     let frame = Ole.alloc(FRAME_BYTES)
     if frame == 0 { fail Error.OutOfMemory }
     let types = frame + MAX_ARGS * 24
-    let places = types + 16
+    let places = types + 24
     let result = places + MAX_ARGS * 8
     for i in 0..args.len() {
         let cell = frame + i * 24
-        let (kind, value) = match args[i] {
-            .Int(n) => (VT_I4, n.to_u64())
-            .Word(w) => (VT_I8, w)
+        let kind = match args[i] {
+            .Int(n) => {
+                poke(cell + 8, n.to_u64())
+                VT_I4
+            }
+            .Word(w) => {
+                poke(cell + 8, w)
+                VT_I8
+            }
+            .Real(x) => {
+                std.ffi.MutPtr.from_raw<f32>(cell + 8).write(x)
+                VT_R4
+            }
         }
         poke(cell, kind.to_u64())
-        poke(cell + 8, value)
         std.ffi.MutPtr.from_raw<u16>(types + i * 2).write(kind)
         poke(places + i * 8, cell)
     }
@@ -48,7 +95,7 @@ pub fn call(object: u64, slot: u64, args: Vec<Arg>) needs { Ole, std.Unsafe } fa
     let answer = std.ffi.Ptr.from_raw<i32>(result + 8).read()
     Ole.free(frame)
     if called < 0 { fail Error.Failed { code: called } }
-    if answer < 0 { fail Error.Failed { code: answer } }
+    answer
 }
 
 /// Gives back one reference to a COM object.

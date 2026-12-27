@@ -1,0 +1,31 @@
+namespace cue.motion
+
+/// How far a movement of `long` milliseconds is, from 0 to 1, slowing down at its end.
+pub fn settled(since: i64, now: i64, long: i64) -> f32 {
+    let left = 1.0 - part(since, now, long)
+    1.0 - left * left * left
+}
+
+pub fn part(since: i64, now: i64, long: i64) -> f32 {
+    if long <= 0 { return 1.0 }
+    std.f32.clamp((now - since).to_f32() / long.to_f32(), 0.0, 1.0)
+}
+
+/// Swings between 0 and 1, `long` milliseconds each way.
+pub fn swing(since: i64, now: i64, long: i64) -> f32 {
+    if now <= since { return 0.0 }
+    let at = (now - since) % (2 * long)
+    let there = if at < long { at } else { 2 * long - at }
+    std.f32.smoothstep(0.0, 1.0, there.to_f32() / long.to_f32())
+}
+
+/// The sideways shake of a refusal: from 5 to -5 to rest, in 280 milliseconds.
+pub fn shaken(since: i64, now: i64) -> f32 {
+    let stops: [(i64, f32); 6] = [(0, 0.0), (50, -5.0), (110, 5.0), (170, -3.0), (225, 2.0), (280, 0.0)]
+    let at = now - since
+    for i in 1..6u64 {
+        let ((from, a), (to, b)) = (stops[i - 1], stops[i])
+        if at < to { return std.f32.lerp(a, b, part(from, at, to - from)) }
+    }
+    0.0
+}

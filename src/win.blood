@@ -7,17 +7,10 @@ pub shareable extern service User {
     fn default(window: u64, message: u32, w: u64, l: u64) -> i64 = "DefWindowProcW";
     fn set_data(window: u64, index: i32, value: u64) -> u64 = "SetWindowLongPtrW";
     fn data(window: u64, index: i32) -> u64 = "GetWindowLongPtrW";
-    fn layered(window: u64, key: u32, alpha: u8, flags: u32) -> i32 = "SetLayeredWindowAttributes";
     fn place(window: u64, after: i64, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32 = "SetWindowPos";
     fn show(window: u64, how: i32) -> i32 = "ShowWindow";
-    fn repaint(window: u64, area: u64, erase: i32) -> i32 = "InvalidateRect";
-    fn begin_paint(window: u64, paint: u64) -> u64 = "BeginPaint";
-    fn end_paint(window: u64, paint: u64) -> i32 = "EndPaint";
     fn dc(window: u64) -> u64 = "GetDC";
     fn free_dc(window: u64, dc: u64) -> i32 = "ReleaseDC";
-    fn draw(dc: u64, text: u64, units: i32, area: u64, format: u32) -> i32 = "DrawTextW";
-    fn fill(dc: u64, area: u64, brush: u64) -> i32 = "FillRect";
-    fn frame(dc: u64, area: u64, brush: u64) -> i32 = "FrameRect";
     fn hook(kind: i32, callback: std.ffi.CFn<fn(i32, u64, u64) -> i64>, module: u64, thread: u32) -> u64 = "SetWindowsHookExW";
     fn unhook(hook: u64) -> i32 = "UnhookWindowsHookEx";
     fn next_hook(hook: u64, code: i32, w: u64, l: u64) -> i64 = "CallNextHookEx";
@@ -32,24 +25,23 @@ pub shareable extern service User {
     fn timer(window: u64, id: u64, ms: u32, callback: u64) -> u64 = "SetTimer";
     fn stop_timer(window: u64, id: u64) -> i32 = "KillTimer";
     fn dpi_aware(context: i64) -> i32 = "SetProcessDpiAwarenessContext";
-    fn dpi(window: u64) -> u32 = "GetDpiForWindow";
 }
 
 pub shareable extern service Gdi {
-    fn font(height: i32, width: i32, tilt: i32, turn: i32, weight: i32, italic: u32, underline: u32, strike: u32, charset: u32, precision: u32, clip: u32, quality: u32, family: u32, name: u64) -> u64 = "CreateFontW";
-    fn brush(color: u32) -> u64 = "CreateSolidBrush";
     fn select(dc: u64, object: u64) -> u64 = "SelectObject";
     fn delete(object: u64) -> i32 = "DeleteObject";
-    fn ink(dc: u64, color: u32) -> u32 = "SetTextColor";
-    fn background(dc: u64, mode: i32) -> i32 = "SetBkMode";
 }
 
 pub shareable extern service Kernel {
+    fn path(module: u64, at: u64, units: u32) -> u32 = "GetModuleFileNameW";
     fn module(name: u64) -> u64 = "GetModuleHandleW";
     fn thread(security: u64, stack: u64, start: std.ffi.CFn<fn(u64) -> u32>, param: u64, flags: u32, mut id: u32) -> u64 = "CreateThread";
     fn ticks() -> u64 = "GetTickCount64";
     fn sleep(ms: u32) = "Sleep";
-    fn open_mutex(access: u32, inherit: i32, name: u64) -> u64 = "OpenMutexW";
+    fn mutex(security: u64, owned: i32, name: u64) -> u64 = "CreateMutexW";
+    fn last_error() -> u32 = "GetLastError";
+    fn close(handle: u64) -> i32 = "CloseHandle";
+    fn wait(handle: u64, ms: u32) -> u32 = "WaitForSingleObject";
 }
 
 pub const SECRET_TAG: u64 = 0x7AB7AB
@@ -72,6 +64,23 @@ pub fn wide(text: str) -> u64 needs { cue.com.Ole, std.Unsafe } {
     if at == 0 { return 0 }
     for i in 0..units.len() { put(at + i * 2, units[i]) }
     at
+}
+
+/// The UTF-16 text of `units` units at `at`.
+pub fn words(at: u64, units: u64) -> str needs { std.Unsafe } {
+    let all: Vec<u16> = Vec.with_capacity(units)
+    let from = std.ffi.Ptr.from_raw<u16>(at)
+    for i in 0..units { all.push(from.read_at(i)) }
+    std.sys.utf16_to_utf8(all) ?? ""
+}
+
+/// The whole path of this program.
+pub fn own_path() -> str needs { Kernel, cue.com.Ole, std.Unsafe } {
+    let at = cue.com.Ole.alloc(2048)
+    if at == 0 { return "" }
+    defer cue.com.Ole.free(at)
+    let units = Kernel.path(0, at, 1000)
+    words(at, units.to_u64())
 }
 
 pub fn modifiers() -> bool needs { User } {

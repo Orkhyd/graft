@@ -1,0 +1,197 @@
+namespace cue.worker
+
+pub const ASK: u32 = 0x8002
+pub const INSERT: u32 = 0x8003
+pub const STOP: u32 = 0x8004
+pub const LOOK: u32 = 0x8010
+pub const CHOOSE: u32 = 0x8011
+pub const PAUSE: u32 = 0x8012
+pub const FORGET: u32 = 0x8013
+pub const QUIT: u32 = 0x8014
+
+const LONGEST_PAGE: u32 = 40_000
+const LONGEST_SCREEN: u64 = 12_000
+const REMEMBERED_NO: u64 = 5
+const ARRIVE_MS: i64 = 2500
+
+/// The thread that reads the screen and asks Claude. It sends its answers to `window`.
+pub extern service Threads {
+    @c_symbol("cue_worker")
+    fn work() -> std.ffi.CFn<fn(u64) -> u32>;
+}
+
+@c_fn("cue_worker")
+pub fn work(window: u64) -> u32 {
+    provide { std.Unsafe, cue.win.User, cue.win.Kernel, cue.com.Ole, cue.canvas.Direct, cue.view.Displays, cue.screen.Desktop, std.sys.Host } { serve(window) }
+    0
+}
+
+struct Pending {
+    window: u64
+    draft: str
+    near: cue.win.Rect
+    caret: Option<cue.ghost.Caret>
+    answer: str
+}
+
+struct Worker {
+    window: u64
+    home: str
+    settings: cue.settings.Settings
+    reader: cue.screen.Reader
+    finder: cue.caret.Finder
+    pending: Option<Pending> = .None
+    asked_in: u64 = 0
+    asked: str = ""
+    unwanted: Vec<str> = []
+}
+
+/// Cue's folder.
+pub fn home() -> str needs { std.sys.Env } { std.sys.Env.var("CUE_HOME") ?? "${std.sys.Env.var("LOCALAPPDATA") ?? "."}\\Cue" }
+
+/// The font that comes with Cue, next to the program.
+pub fn own_font() -> str needs { cue.win.Kernel, cue.com.Ole, std.Unsafe } {
+    let program = cue.win.own_path()
+    let end = std.text.rfind(program, "\\") ?? 0
+    "${program[0..end]}\\fonts\\Inter.ttf"
+}
+
+priv fn serve(window: u64) needs { cue.win.User, cue.win.Kernel, cue.com.Ole, cue.canvas.Direct, cue.view.Displays, cue.screen.Desktop, std.sys.Process, std.sys.Env, std.sys.Fs, std.Unsafe } {
+    let message = cue.com.Ole.alloc(48)
+    let .Some(reader) = cue.screen.Reader.new() else { return }
+    let .Some(letters) = cue.letters.Letters.new(own_font()) else { return }
+    let home = home()
+    let w = Worker { window, settings: cue.settings.load(home), home, reader, finder: cue.caret.Finder.new(letters) }
+    while cue.win.User.get_message(message, 0, 0, 0) > 0 {
+        let kind = cue.win.take<u32>(message + 8)
+        let value = cue.win.take<u64>(message + 16)
+        if kind == ASK { w.reply(value, { => cue.win.User.peek_message(message, 0, STOP, STOP, 1) != 0 }) }
+        if kind == INSERT { w.insert(value == 1) }
+        if kind == QUIT { return }
+    }
+}
+
+priv fn Worker.tell(w: Worker, ticket: u64, kind: cue.note.Kind, near: cue.win.Rect, text: str) needs { cue.win.User, cue.com.Ole, std.Unsafe } {
+    cue.note.Note { ticket, kind, near, text: text.clone() }.post(w.window, cue.keyboard.NOTE)
+}
+
+/// Tells whether `f` is where the user talks to an agent.
+priv fn is_agent(s: cue.settings.Settings, f: cue.screen.Focus) -> bool {
+    if f.terminal { return true }
+    if !cue.settings.named(s.browser_apps, f.app) { return cue.settings.named(s.agent_apps, f.app) }
+    let host = cue.privacy.host_of(f.url)
+    for one in s.agent_hosts { if cue.privacy.host_is(host, one) { return true } }
+    false
+}
+
+/// What the user has typed there, or nothing when it is no place to type.
+priv fn typed(f: cue.screen.Focus) -> Option<str> {
+    if f.terminal { return cue.prompt.from_terminal(f.text) }
+    if f.editable { .Some(f.text.clone()) } else { .None }
+}
+
+/// The end of a conversation, the start of a page: at most `LONGEST_SCREEN` bytes.
+pub fn part_of(text: str, end: bool) -> str {
+    if text.len() <= LONGEST_SCREEN { return text.clone() }
+    let at = if end { text.len() - LONGEST_SCREEN } else { LONGEST_SCREEN }
+    while !text.is_char_boundary(at) { at += 1 }
+    if end { text[at..text.len()].clone() } else { text[0..at].clone() }
+}
+
+priv fn Worker.reply(mut w: Worker, ticket: u64, stop: () -> bool) needs { cue.win.User, cue.win.Kernel, cue.com.Ole, cue.view.Displays, cue.screen.Desktop, std.sys.Process, std.sys.Env, std.Unsafe } {
+    if !w.settings.replies { return }
+    let .Some(f) = w.reader.focused(w.settings) else { return }
+    defer f.drop()
+    let browser = cue.settings.named(w.settings.browser_apps, f.app)
+    let agent = is_agent(w.settings, f)
+    let say = cue.note.Kind.Say { lasts: 3000 }
+    let .Some(draft) = typed(f) else {
+        if agent || browser { w.tell(ticket, say, f.near(), if f.terminal { "Start Claude Code or Codex here first: Cue leaves a plain shell alone." } else { "Click in a text box first." }) }
+        return
+    }
+    if !agent && !browser && !cue.settings.named(w.settings.chat_apps, f.app) {
+        w.tell(ticket, say, f.near(), "${f.app} is not in ChatApps or AgentApps in the settings.")
+        return
+    }
+    if browser && (w.reader.is_private(f.window) || cue.privacy.clean_url(f.url, w.settings).is_none()) {
+        w.tell(ticket, say, f.near(), "Not on this page: it is private or excluded.")
+        return
+    }
+    let caret = (try w.finder.find(w.reader, f)).ok()
+    cue.note.Note { ticket, kind: .Busy, near: f.near(), caret: caret.clone() }.post(w.window, cue.keyboard.NOTE)
+    w.pending = .None
+    let screen = if f.terminal { f.text.clone() } else if w.reader.page(f.window, LONGEST_PAGE) is .Some(page) { page.text } else { f.text.clone() }
+    if w.asked_in != f.window || w.asked != draft {
+        w.asked_in = f.window
+        w.asked = draft.clone()
+        w.unwanted.clear()
+    }
+    let first = w.unwanted.len() - std.num.min(w.unwanted.len(), REMEMBERED_NO)
+    let question = cue.ask.Question {
+        app: f.app.clone(), title: cue.screen.title_of(f.window), agent, screen: part_of(screen, agent || !browser), draft: draft.clone(), unwanted: w.unwanted.slice(first, w.unwanted.len())
+        model: w.settings.reply_model.clone(), config: w.settings.claude_config_dir.clone(), folder: "${w.home}\\empty"
+    }
+    let answer = try { cue.ask.claude(question, stop)? } catch {
+        cue.ask.Error { why } => {
+            w.tell(ticket, .Say { lasts: 5000 }, f.near(), why)
+            return
+        }
+    }
+    if answer.trim().is_empty() {
+        w.tell(ticket, .Say { lasts: 5000 }, f.near(), "Claude had nothing to add.")
+        return
+    }
+    if !w.still(f.window, draft) {
+        w.tell(ticket, .Hide, f.near(), "")
+        return
+    }
+    w.unwanted.push(answer.clone())
+    cue.note.Note { ticket, kind: .Suggest, near: f.near(), caret: caret.clone(), text: answer.clone() }.post(w.window, cue.keyboard.NOTE)
+    w.pending = .Some(Pending { window: f.window, draft, near: f.near(), caret, answer })
+}
+
+/// Tells whether `window` still has the keyboard, in a box that holds `draft`.
+priv fn Worker.still(mut w: Worker, window: u64, draft: str) -> bool needs { cue.com.Ole, cue.screen.Desktop, std.Unsafe } {
+    let .Some(f) = w.reader.focused(w.settings) else { return false }
+    defer f.drop()
+    f.window == window && typed(f) == .Some(draft.clone())
+}
+
+priv fn bare(s: str) -> str { cue.prompt.one_line(s).replace(" ", "") }
+
+/// Types the answer if the box still holds the same draft, and sends it only once all of it has arrived.
+priv fn Worker.insert(mut w: Worker, send: bool) needs { cue.win.User, cue.win.Kernel, cue.com.Ole, cue.screen.Desktop, std.Unsafe } {
+    let now = w.pending.take()
+    let .Some(p) = now else { return }
+    w.unwanted.clear()
+    if !w.still(p.window, p.draft) {
+        w.tell(0, .Say { lasts: 2500 }, p.near, "Not added: the text box changed.")
+        return
+    }
+    if cue.screen.Desktop.foreground() != p.window { return }
+    cue.win.type_text(p.answer)
+    let all = w.arrived(p.window, bare("${p.draft}${p.answer}"))
+    if all { cue.win.Kernel.sleep(40) }
+    w.tell(0, .Hide, p.near, "")
+    if !send || cue.screen.Desktop.foreground() != p.window { return }
+    if !all {
+        w.tell(0, .Say { lasts: 3000 }, p.near, "Added, not sent. Press Enter to send.")
+        return
+    }
+    if cue.settings.named(w.settings.terminal_apps, cue.screen.app_of(p.window)) { cue.win.Kernel.sleep(250) }
+    if cue.screen.Desktop.foreground() == p.window { cue.win.press(cue.keys.ENTER) }
+}
+
+/// Waits until the box holds `whole`, whatever its spaces. Gives up when another window comes in front.
+priv fn Worker.arrived(mut w: Worker, window: u64, whole: str) -> bool needs { cue.win.Kernel, cue.com.Ole, cue.screen.Desktop, std.Unsafe } {
+    let until = cue.win.Kernel.ticks().to_i64() + ARRIVE_MS
+    while cue.win.Kernel.ticks().to_i64() < until {
+        if cue.screen.Desktop.foreground() != window { return false }
+        if w.reader.focused(w.settings) is .Some(f) {
+            defer f.drop()
+            if f.window == window && typed(f) is .Some(text) && bare(text) == whole { return true }
+        }
+        cue.win.Kernel.sleep(15)
+    }
+    false
+}

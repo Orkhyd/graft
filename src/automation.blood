@@ -1,0 +1,300 @@
+namespace cue.automation
+
+const CLASS: cue.com.Guid = cue.com.Guid { a: 0xff48dba4, b: 0x60ef, c: 0x4201, d: [0xaa, 0x87, 0x54, 0x10, 0x3e, 0xef, 0x59, 0x4e] }
+const SERVICE: cue.com.Guid = cue.com.Guid { a: 0x30cbe57d, b: 0xd9d0, c: 0x452a, d: [0xab, 0x13, 0x7a, 0xc5, 0xac, 0x48, 0x25, 0xee] }
+const IN_PROCESS: u32 = 1
+const APARTMENT: u32 = 2
+
+const SERVICE_FROM_WINDOW: u64 = 6
+const SERVICE_FOCUSED: u64 = 8
+const SERVICE_WALKER: u64 = 14
+const SERVICE_CONDITION: u64 = 23
+const SERVICE_BOTH: u64 = 25
+const ELEMENT_FIND_ALL: u64 = 6
+const ELEMENT_PROPERTY: u64 = 10
+const ELEMENT_PATTERN: u64 = 16
+const LIST_LENGTH: u64 = 3
+const LIST_ITEM: u64 = 4
+const WALKER_PARENT: u64 = 3
+const WALKER_CHILD: u64 = 4
+const WALKER_NEXT: u64 = 6
+const TEXT_SELECTION: u64 = 5
+const TEXT_VISIBLE: u64 = 6
+const TEXT_ALL: u64 = 7
+const SPAN_CLONE: u64 = 3
+const SPAN_WIDEN: u64 = 6
+const SPAN_ATTRIBUTE: u64 = 9
+const SPAN_BOXES: u64 = 10
+const SPAN_TEXT: u64 = 12
+const SPAN_MOVE: u64 = 13
+const SPAN_MOVE_END: u64 = 14
+const SPAN_JOIN: u64 = 15
+
+pub const BOUNDS: u32 = 30001
+pub const CONTROL_TYPE: u32 = 30003
+pub const NAME: u32 = 30005
+pub const IS_PASSWORD: u32 = 30019
+pub const IS_OFFSCREEN: u32 = 30022
+pub const VALUE_TEXT: u32 = 30045
+pub const VALUE_READ_ONLY: u32 = 30046
+pub const FONT_NAME: u32 = 40005
+pub const FONT_SIZE: u32 = 40006
+pub const FONT_WEIGHT: u32 = 40007
+pub const FONT_COLOR: u32 = 40008
+pub const FONT_ITALIC: u32 = 40014
+pub const TEXT_READ_ONLY: u32 = 40015
+pub const BUTTON: u32 = 50000
+pub const EDIT: u32 = 50004
+pub const TAB_ITEM: u32 = 50019
+pub const TEXT: u32 = 50020
+pub const DOCUMENT: u32 = 50030
+const TEXT_PATTERN: u32 = 10014
+const DESCENDANTS: u32 = 4
+
+const NOTHING: u16 = 0
+const INTEGER: u16 = 3
+const REAL: u16 = 5
+const WORDS: u16 = 8
+const YES_OR_NO: u16 = 11
+const UNKNOWN: u16 = 13
+
+@derive(Copy, Eq)
+pub enum End { First, Last }
+
+@derive(Copy, Eq)
+pub enum Unit { Character, Format }
+
+@derive(Eq)
+pub enum Property { Empty, Text { text: str }, Number { n: u32 }, Real { x: f64 } }
+
+/// Windows' accessibility service. One per thread.
+@derive(Copy)
+pub struct Automation { priv service: u64, priv walker: u64, priv documents: u64, priv texts: u64 }
+
+@derive(Copy)
+pub struct Element { priv at: u64 }
+
+/// A stretch of text in an app.
+@derive(Copy)
+pub struct Span { priv at: u64 }
+
+pub fn Automation.new() -> Option<Automation> needs { cue.com.Ole, std.Unsafe } {
+    cue.com.Ole.co_initialize(0, APARTMENT)
+    let at = cue.com.Ole.alloc(40)
+    if at == 0 { return .None }
+    defer cue.com.Ole.free(at)
+    cue.win.put(at, CLASS)
+    cue.win.put(at + 16, SERVICE)
+    cue.win.put<u64>(at + 32, 0)
+    if cue.com.Ole.create(at, 0, IN_PROCESS, at + 16, at + 32) < 0 { return .None }
+    let service = cue.win.take<u64>(at + 32)
+    (try parts(service)).ok()
+}
+
+priv fn parts(service: u64) -> Automation needs { cue.com.Ole, std.Unsafe } fails { cue.com.Error } {
+    let walker = cue.com.object_from(service, SERVICE_WALKER, [])?
+    let is_document = condition(service, CONTROL_TYPE, INTEGER, DOCUMENT)?
+    let on_screen = condition(service, IS_OFFSCREEN, YES_OR_NO, 0)?
+    let documents = cue.com.object_from(service, SERVICE_BOTH, [.Word(is_document), .Word(on_screen)])?
+    Automation { service, walker, documents, texts: condition(service, CONTROL_TYPE, INTEGER, TEXT)? }
+}
+
+priv fn condition(service: u64, id: u32, kind: u16, value: u32) -> u64 needs { cue.com.Ole, std.Unsafe } fails { cue.com.Error } {
+    let wanted = cue.com.Ole.alloc(24)
+    if wanted == 0 { fail cue.com.Error.OutOfMemory }
+    defer cue.com.Ole.free(wanted)
+    cue.win.put<u64>(wanted, kind.to_u64())
+    cue.win.put<u64>(wanted + 8, value.to_u64())
+    cue.com.object_from(service, SERVICE_CONDITION, [.Int(id), .Word(wanted)])?
+}
+
+priv fn element(at: Option<u64>) -> Option<Element> {
+    let .Some(found) = at else { return .None }
+    if found == 0 { .None } else { .Some(Element { at: found }) }
+}
+
+pub fn Automation.focused(a: Automation) -> Option<Element> needs { cue.com.Ole, std.Unsafe } {
+    element((try cue.com.object_from(a.service, SERVICE_FOCUSED, [])).ok())
+}
+
+pub fn Automation.of_window(a: Automation, window: u64) -> Option<Element> needs { cue.com.Ole, std.Unsafe } {
+    element((try cue.com.object_from(a.service, SERVICE_FROM_WINDOW, [.Word(window)])).ok())
+}
+
+pub fn Automation.parent(a: Automation, e: Element) -> Option<Element> needs { cue.com.Ole, std.Unsafe } {
+    element((try cue.com.object_from(a.walker, WALKER_PARENT, [.Word(e.at)])).ok())
+}
+
+pub fn Automation.children(a: Automation, e: Element) -> Vec<Element> needs { cue.com.Ole, std.Unsafe } {
+    let all: Vec<Element> = []
+    let next = element((try cue.com.object_from(a.walker, WALKER_CHILD, [.Word(e.at)])).ok())
+    while next is .Some(one) {
+        all.push(one)
+        next = element((try cue.com.object_from(a.walker, WALKER_NEXT, [.Word(one.at)])).ok())
+    }
+    all
+}
+
+/// The pages under `e` that are on the screen.
+pub fn Automation.documents_in(a: Automation, e: Element) -> Vec<Element> needs { cue.com.Ole, std.Unsafe } { all_in(e, a.documents) }
+pub fn Automation.texts_in(a: Automation, e: Element) -> Vec<Element> needs { cue.com.Ole, std.Unsafe } { all_in(e, a.texts) }
+
+priv fn all_in(e: Element, wanted: u64) -> Vec<Element> needs { cue.com.Ole, std.Unsafe } {
+    let found: Vec<Element> = []
+    for at in listed((try cue.com.object_from(e.at, ELEMENT_FIND_ALL, [.Int(DESCENDANTS), .Word(wanted)])).ok() ?? 0) { found.push(Element { at }) }
+    found
+}
+
+/// Takes the objects out of a list, and gives the list back.
+priv fn listed(list: u64) -> Vec<u64> needs { cue.com.Ole, std.Unsafe } {
+    let found: Vec<u64> = []
+    if list == 0 { return found }
+    defer cue.com.release(list)
+    let at = cue.com.Ole.alloc(8)
+    if at == 0 { return found }
+    defer cue.com.Ole.free(at)
+    cue.win.put<u64>(at, 0)
+    cue.com.tell(list, LIST_LENGTH, [.Word(at)])
+    for i in 0..cue.win.take<u32>(at) {
+        if (try cue.com.object_from(list, LIST_ITEM, [.Int(i)])).ok() is .Some(one) && one != 0 { found.push(one) }
+    }
+    found
+}
+
+pub fn Element.drop(e: Element) needs { cue.com.Ole, std.Unsafe } { cue.com.release(e.at) }
+pub fn Span.drop(s: Span) needs { cue.com.Ole, std.Unsafe } { cue.com.release(s.at) }
+
+priv fn value(object: u64, slot: u64, id: u32) -> Property needs { cue.com.Ole, std.Unsafe } {
+    let out = cue.com.Ole.alloc(24)
+    if out == 0 { return .Empty }
+    defer cue.com.Ole.free(out)
+    cue.win.put<u64>(out, 0)
+    if (try cue.com.call(object, slot, [.Int(id), .Word(out)])).ok().is_none() { return .Empty }
+    let kind = cue.win.take<u16>(out)
+    let result: Property = if kind == WORDS {
+        let text = cue.win.take<u64>(out + 8)
+        Property.Text { text: cue.win.words(text, cue.com.Ole.bstr_len(text).to_u64()) }
+    } else if kind == REAL {
+        Property.Real { x: cue.win.take<f64>(out + 8) }
+    } else if kind == YES_OR_NO {
+        Property.Number { n: if cue.win.take<u16>(out + 8) == 0 { 0 } else { 1 } }
+    } else if kind == NOTHING || kind == UNKNOWN {
+        Property.Empty
+    } else {
+        Property.Number { n: cue.win.take<u32>(out + 8) }
+    }
+    cue.com.Ole.variant_clear(out)
+    result
+}
+
+pub fn Element.property(e: Element, id: u32) -> Property needs { cue.com.Ole, std.Unsafe } { value(e.at, ELEMENT_PROPERTY, id) }
+pub fn Span.attribute(s: Span, id: u32) -> Property needs { cue.com.Ole, std.Unsafe } { value(s.at, SPAN_ATTRIBUTE, id) }
+
+pub fn Element.is_a(e: Element, kind: u32) -> bool needs { cue.com.Ole, std.Unsafe } { e.property(CONTROL_TYPE) == Property.Number { n: kind } }
+
+pub fn Element.words(e: Element, id: u32) -> str needs { cue.com.Ole, std.Unsafe } {
+    if e.property(id) is .Text { text } { text } else { "" }
+}
+
+/// Where it is on the screen. An unknown place is empty.
+pub fn Element.bounds(e: Element) -> cue.canvas.Box needs { cue.com.Ole, std.Unsafe } {
+    let none = cue.canvas.Box { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }
+    let out = cue.com.Ole.alloc(24)
+    if out == 0 { return none }
+    defer cue.com.Ole.free(out)
+    cue.win.put<u64>(out, 0)
+    if (try cue.com.call(e.at, ELEMENT_PROPERTY, [.Int(BOUNDS), .Word(out)])).ok().is_none() { return none }
+    defer cue.com.Ole.variant_clear(out)
+    if cue.win.take<u16>(out) != 0x2005 { return none }
+    let all = boxes(cue.win.take<u64>(out + 8))
+    if all.is_empty() { none } else { all[0] }
+}
+
+/// Windows gives places as a list of doubles: left, top, width and height, one after the other.
+priv fn boxes(list: u64) -> Vec<cue.canvas.Box> needs { std.Unsafe } {
+    let found: Vec<cue.canvas.Box> = []
+    if list == 0 { return found }
+    let from = cue.win.take<u64>(list + 16)
+    for i in 0..cue.win.take<u32>(list + 24).to_u64() / 4 {
+        let at = from + i * 32
+        let left = cue.win.take<f64>(at).to_f32()
+        let top = cue.win.take<f64>(at + 8).to_f32()
+        found.push(cue.canvas.Box { left, top, right: left + cue.win.take<f64>(at + 16).to_f32(), bottom: top + cue.win.take<f64>(at + 24).to_f32() })
+    }
+    found
+}
+
+priv fn spans(e: Element, slot: u64) -> Option<Vec<Span>> needs { cue.com.Ole, std.Unsafe } {
+    let pattern = (try cue.com.object_from(e.at, ELEMENT_PATTERN, [.Int(TEXT_PATTERN)])).ok() ?? 0
+    if pattern == 0 { return .None }
+    defer cue.com.release(pattern)
+    let .Some(found) = (try cue.com.object_from(pattern, slot, [])).ok() else { return .None }
+    if found == 0 { return .None }
+    let all: Vec<Span> = []
+    if slot == TEXT_ALL { all.push(Span { at: found }) } else { for at in listed(found) { all.push(Span { at }) } }
+    .Some(all)
+}
+
+/// All its text, or nothing if it does not share any.
+pub fn Element.whole(e: Element) -> Option<Span> needs { cue.com.Ole, std.Unsafe } {
+    let .Some(all) = spans(e, TEXT_ALL) else { return .None }
+    if all.is_empty() { .None } else { .Some(all[0]) }
+}
+
+/// What is selected: one empty span at the cursor when nothing is.
+pub fn Element.selection(e: Element) -> Vec<Span> needs { cue.com.Ole, std.Unsafe } { spans(e, TEXT_SELECTION) ?? [] }
+pub fn Element.visible(e: Element) -> Vec<Span> needs { cue.com.Ole, std.Unsafe } { spans(e, TEXT_VISIBLE) ?? [] }
+
+/// `text` without the marks that stand for pictures and empty places.
+pub fn clean(text: str) -> str { text.replace("\u{FFFC}", "").replace("\u{FEFF}", "").replace("\u{200B}", "") }
+
+pub fn Span.text(s: Span, longest: u32) -> str needs { cue.com.Ole, std.Unsafe } {
+    let text = (try cue.com.object_from(s.at, SPAN_TEXT, [.Int(longest)])).ok() ?? 0
+    if text == 0 { return "" }
+    defer cue.com.Ole.free_bstr(text)
+    clean(cue.win.words(text, cue.com.Ole.bstr_len(text).to_u64()))
+}
+
+pub fn Span.duplicate(s: Span) -> Option<Span> needs { cue.com.Ole, std.Unsafe } {
+    let at = (try cue.com.object_from(s.at, SPAN_CLONE, [])).ok() ?? 0
+    if at == 0 { .None } else { .Some(Span { at }) }
+}
+
+/// The places of its lines on the screen.
+pub fn Span.lines(s: Span) -> Vec<cue.canvas.Box> needs { cue.com.Ole, std.Unsafe } {
+    let list = (try cue.com.object_from(s.at, SPAN_BOXES, [])).ok() ?? 0
+    if list == 0 { return [] }
+    let all = boxes(list)
+    cue.com.Ole.drop_list(list)
+    all.filter { b => b.bottom - b.top >= 8.0 }
+}
+
+priv fn unit_number(u: Unit) -> u32 { match u { .Character => 0, .Format => 1 } }
+priv fn end_number(e: End) -> u32 { match e { .First => 0, .Last => 1 } }
+
+priv fn moved(s: Span, slot: u64, before: Vec<cue.com.Arg>) -> i32 needs { cue.com.Ole, std.Unsafe } {
+    let at = cue.com.Ole.alloc(8)
+    if at == 0 { return 0 }
+    defer cue.com.Ole.free(at)
+    cue.win.put<u64>(at, 0)
+    let args = before.clone()
+    args.push(.Word(at))
+    cue.com.tell(s.at, slot, args)
+    cue.win.take<i32>(at)
+}
+
+/// Moves one end by `count` units. Gives how many it could.
+pub fn Span.stretch(s: Span, end: End, unit: Unit, count: i32) -> i32 needs { cue.com.Ole, std.Unsafe } {
+    moved(s, SPAN_MOVE_END, [.Int(end_number(end)), .Int(unit_number(unit)), .Int(count.to_u32())])
+}
+
+pub fn Span.go(s: Span, unit: Unit, count: i32) -> i32 needs { cue.com.Ole, std.Unsafe } {
+    moved(s, SPAN_MOVE, [.Int(unit_number(unit)), .Int(count.to_u32())])
+}
+
+pub fn Span.widen(s: Span, unit: Unit) needs { cue.com.Ole, std.Unsafe } { cue.com.tell(s.at, SPAN_WIDEN, [.Int(unit_number(unit))]) }
+
+/// Puts one end where an end of `other` is.
+pub fn Span.join(s: Span, end: End, other: Span, there: End) needs { cue.com.Ole, std.Unsafe } {
+    cue.com.tell(s.at, SPAN_JOIN, [.Int(end_number(end)), .Word(other.at), .Int(end_number(there))])
+}

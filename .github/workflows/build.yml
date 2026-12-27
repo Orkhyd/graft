@@ -31,4 +31,4 @@ jobs:
         run: .\scripts\try-keys.ps1
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: cue, path: "cue.exe\nproof/*.png" }
+        with: { name: cue, path: "cue.exe\nfonts\nproof/*.png" }
