@@ -2,8 +2,6 @@
 <p align="center">Your next line, grown from what you write. For any prompt or message on Windows.</p>
 <p align="center"><a href="https://github.com/Orkhyd/graft/actions/workflows/build.yml"><img src="https://github.com/Orkhyd/graft/actions/workflows/build.yml/badge.svg" alt="build"></a> · <a href="https://orkhyd.github.io/graft/">See it move</a></p>
 
-![Grey suggestion after the text being typed, with the Tab Tab hint](docs/preview.png)
-
 Written in [Blood](https://github.com/anomalyco/blood) 0.0.24, without a C file. It began as [Cue](https://github.com/Orkhyd/cue), in C#.
 
 - **Right Ctrl** in a prompt, a chat or a web page: Claude Code writes the rest in grey, right after your text. Tap again for another one.
