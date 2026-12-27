@@ -1,0 +1,137 @@
+namespace cue.prompt
+
+priv const CODEX_HINT: str = "Ask Codex to do anything"
+
+pub fn from_terminal(screen: str) -> Option<str> {
+    let lines = screen.replace("\r", "").replace("\u{a0}", " ").split("\n")
+    for back in 0..lines.len() {
+        let at = lines.len() - 1 - back
+        let .Some((codex, first)) = marked(lines[at]) else { continue }
+        let parts: Vec<str> = [clean(first)]
+        let ruled = false
+        for j in at + 1..lines.len() {
+            if is_rule(lines[j]) {
+                ruled = true
+                break
+            }
+            if codex && lines[j].trim().is_empty() { break }
+            parts.push(clean(lines[j]))
+        }
+        if !ruled && !codex { return .None }
+        let draft = std.text.join(parts.filter { p => !p.is_empty() }, " ")
+        return .Some(if draft == CODEX_HINT { "" } else { draft })
+    }
+    .None
+}
+
+priv fn marked(line: str) -> Option<(bool, str)> {
+    let rest = without_bars(line)
+    for mark in ["❯", "›", ">"] {
+        if !rest.starts_with(mark) { continue }
+        let after = rest[mark.len()..rest.len()].clone()
+        if after.is_empty() || after.starts_with(" ") { return .Some((mark == "›", after)) }
+    }
+    .None
+}
+
+priv fn without_bars(line: str) -> str {
+    let s = line.trim()
+    while s.starts_with("│") || s.starts_with("|") {
+        s = s[if s.starts_with("|") { 1u64 } else { 3u64 }..s.len()].trim()
+    }
+    s
+}
+
+priv fn clean(line: str) -> str {
+    let s = without_bars(line)
+    while s.ends_with("│") || s.ends_with("|") {
+        s = s[0..s.len() - (if s.ends_with("|") { 1u64 } else { 3u64 })].trim()
+    }
+    s
+}
+
+priv fn is_rule(line: str) -> bool {
+    let marks = scalars("─━╌╰└╭┌")
+    let found = scalars(line.trim())
+    found.len() >= 3 && marks.contains(found[0]) && marks.contains(found[1]) && marks.contains(found[2])
+}
+
+pub fn one_line(s: str) -> str {
+    let out = ""
+    let gap = false
+    for c in s.chars() {
+        if is_gap(c) {
+            gap = true
+            continue
+        }
+        if gap && !out.is_empty() { out.push(" ") }
+        gap = false
+        out.push(std.text.from_scalar(c))
+    }
+    out
+}
+
+pub fn continuation(draft: str, answer: str) -> str {
+    let text = one_line(answer)
+    let before = one_line(draft)
+    if text.is_empty() || before.is_empty() { return text }
+    let whole = scalars(before)
+    let said = scalars(text)
+    let open = !is_gap(last(draft))
+    for at in 0..whole.len() {
+        if at > 0 && whole[at - 1] != 0x20 { continue }
+        let size = whole.len() - at
+        if !repeats(said, whole, at) { continue }
+        let inside = said.len() > size && is_word(said[size])
+        if at > 0 && inside { continue }
+        let rest = written(said, size)
+        if inside && open { return rest }
+        return joined(move rest.trim(), open)
+    }
+    joined(move text, open)
+}
+
+priv fn joined(move text: str, open: bool) -> str {
+    if text.is_empty() || !open { return text }
+    for mark in [",", ".", "!", "?", ")"] {
+        if text.starts_with(mark) { return text }
+    }
+    " $text"
+}
+
+priv fn repeats(said: Vec<u32>, whole: Vec<u32>, at: u64) -> bool {
+    if said.len() < whole.len() - at { return false }
+    for i in at..whole.len() {
+        let (a, b) = (said[i - at], whole[i])
+        if a != b && std.text.lower(std.text.from_scalar(a)) != std.text.lower(std.text.from_scalar(b)) { return false }
+    }
+    true
+}
+
+priv fn scalars(s: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in s.chars() {
+        let code: u32 = c
+        out.push(code)
+    }
+    out
+}
+
+priv fn written(all: Vec<u32>, from: u64) -> str {
+    let out = ""
+    for i in from..all.len() { out.push(std.text.from_scalar(all[i])) }
+    out
+}
+
+priv fn last(s: str) -> u32 {
+    let all = scalars(s)
+    all[all.len() - 1]
+}
+
+priv fn is_gap(c: u32) -> bool {
+    c <= 0x20 || (c >= 0x7F && c <= 0xA0) || c == 0xAD || (c >= 0x2000 && c <= 0x200F) || (c >= 0x2028 && c <= 0x202F) || c == 0x3000 || c == 0xFEFF
+}
+
+priv fn is_word(c: u32) -> bool {
+    (c >= 0x30 && c <= 0x39) || (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A) || (c >= 0xC0 && c < 0x2000 && c != 0xD7 && c != 0xF7)
+}

@@ -1,0 +1,45 @@
+namespace cue.prompt
+
+test "goes on after the draft" {
+    let cases = [
+        ("ok now can you", "can you check the tests", " check the tests"),
+        ("ok now can you ", "can you check the tests", "check the tests"),
+        ("ok now can you", "OK now can you check the tests", " check the tests"),
+        ("ok now can you", "check the tests", " check the tests"),
+        ("fix the", "then run it", " then run it"),
+        ("mak", "make it blue", "e it blue"),
+        ("yes", ", thursday works", ", thursday works"),
+        ("", "run the\ntests", "run the tests"),
+        ("can you", "can you", ""),
+        ("c'est l'été", "L'ÉTÉ prochain", " prochain"),
+        ("vive l'été", "Vive l'ÉTÉ prochain", " prochain"),
+    ]
+    for c in cases { assert continuation(c.0, c.1) == c.2 }
+}
+
+test "reads claude code" {
+    let screen = "❯ earlier prompt\n● done\n────────────────────\n❯ make it like that tweet\n  about flying keys\n────────────────────\n  ? for shortcuts"
+    assert from_terminal(screen) == .Some("make it like that tweet about flying keys")
+}
+
+test "reads codex" {
+    assert from_terminal("› that tweet about keys\n\n  gpt-5 · 90% left") == .Some("that tweet about keys")
+}
+
+test "reads a prompt between two rules" {
+    let rule = "────────────────────"
+    let cases = [
+        ("❯", "", ""),
+        ("›", " Ask Codex to do anything", ""),
+        ("›", " Ask Codex to do anything else", "Ask Codex to do anything else"),
+        ("❯", " make it like that tweet\n  on to the next line, please", "make it like that tweet on to the next line, please"),
+    ]
+    for c in cases {
+        assert from_terminal("  earlier text\n\n$rule   \n${c.0}${c.1}   \n$rule  \n  ? for shortcuts") == .Some(c.2.clone())
+    }
+}
+
+test "leaves a shell alone" {
+    assert from_terminal("Windows PowerShell 5.1\n\nPS C:\\Users\\me> that tweet i saw") == .None
+    assert from_terminal("❯ git status\nnothing to commit\n❯ that tweet i saw") == .None
+}

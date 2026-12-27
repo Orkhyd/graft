@@ -1,0 +1,135 @@
+namespace cue.keys
+
+const A: u32 = 0x41
+
+priv fn live() -> Gate { Gate { offer: true } }
+priv fn down(mut g: Gate, key: u32, now: i64) -> Action { g.key(Press { key, now }) }
+priv fn up(mut g: Gate, key: u32, now: i64) -> Action { g.key(Press { key, now, down: false }) }
+priv fn with_modifier(mut g: Gate, key: u32, now: i64) -> Action { g.key(Press { key, now, modifiers: true }) }
+
+test "two quick tabs accept" {
+    let g = live()
+    assert down(mut g, TAB, 0) == .Swallow
+    assert up(mut g, TAB, 50) == .Swallow
+    assert down(mut g, TAB, 200) == .Accept
+    assert up(mut g, TAB, 250) == .Swallow
+    assert down(mut g, TAB, 300) == .Pass
+}
+
+test "a single tab comes back" {
+    let g = live()
+    let _ = down(mut g, TAB, 0)
+    let _ = up(mut g, TAB, 50)
+    assert !g.expired(300)
+    assert g.expired(500)
+    assert !g.expired(900)
+    let h = live()
+    let _ = down(mut h, TAB, 0)
+    let _ = up(mut h, TAB, 50)
+    assert down(mut h, A, 100) == .ReplayTabThenKey
+}
+
+test "holding tab is not two tabs" {
+    let g = live()
+    let _ = down(mut g, TAB, 0)
+    assert down(mut g, TAB, 100) == .Swallow
+}
+
+test "without an offer tab is untouched" {
+    let g = Gate {}
+    assert down(mut g, TAB, 0) == .Pass
+    assert up(mut g, TAB, 10) == .Pass
+    let h = live()
+    assert with_modifier(mut h, TAB, 0) == .Pass
+}
+
+test "arrows choose only between several" {
+    let g = live()
+    assert down(mut g, DOWN, 0) == .Pass
+    g.choices = 3
+    assert down(mut g, DOWN, 0) == .Next
+    assert down(mut g, UP, 10) == .Previous
+    assert with_modifier(mut g, DOWN, 20) == .Pass
+    assert g.offer
+    g.offer = false
+    assert down(mut g, DOWN, 30) == .Pass
+}
+
+test "esc drops without reaching the app" {
+    for start in [live(), Gate { busy: true }] {
+        let g = start
+        assert down(mut g, ESC, 0) == .Dismiss
+        assert down(mut g, ESC, 30) == .Swallow
+        assert up(mut g, ESC, 60) == .Swallow
+        assert !g.offer && !g.busy
+        assert down(mut g, ESC, 90) == .Pass
+        assert up(mut g, ESC, 95) == .Pass
+    }
+}
+
+test "right ctrl asks again and tab is free while writing" {
+    let g = live()
+    assert down(mut g, RIGHT_CTRL, 0) == .Pass
+    assert up(mut g, RIGHT_CTRL, 90) == .Reply
+    let h = Gate { busy: true }
+    assert down(mut h, TAB, 0) == .Pass
+}
+
+test "enter sends only a completion" {
+    let link = live()
+    assert down(mut link, ENTER, 0) == .Pass
+    let g = Gate { offer: true, completion: true }
+    assert with_modifier(mut g, ENTER, 0) == .Pass
+    assert up(mut g, ENTER, 5) == .Pass
+    assert down(mut g, ENTER, 10) == .AcceptAndSend
+    assert down(mut g, ENTER, 40) == .Swallow
+    assert up(mut g, ENTER, 60) == .Swallow
+    assert down(mut g, ENTER, 90) == .Pass
+}
+
+test "right ctrl is a tap only when short and alone" {
+    let g = Gate {}
+    let _ = down(mut g, RIGHT_CTRL, 0)
+    assert up(mut g, RIGHT_CTRL, 100) == .Reply
+    let _ = down(mut g, RIGHT_CTRL, 200)
+    let _ = with_modifier(mut g, A, 250)
+    assert up(mut g, RIGHT_CTRL, 300) == .Pass
+    let _ = down(mut g, RIGHT_CTRL, 400)
+    assert up(mut g, RIGHT_CTRL, 1400) == .Pass
+}
+
+test "a key the app saw go down also comes up there" {
+    for key in [TAB, ESC, ENTER] {
+        let g = Gate {}
+        assert down(mut g, key, 0) == .Pass
+        g.completion = true
+        g.offer = true
+        assert down(mut g, key, 500) == .Pass
+        assert g.offer
+        assert up(mut g, key, 530) == .Pass
+    }
+}
+
+test "no app is left with a key held down" (seed: u64, mut random: std.Tape) {
+    let keys = [TAB, ESC, ENTER, A]
+    let pressed = [false, false, false, false]
+    let seen = [false, false, false, false]
+    let g = Gate {}
+    let now: i64 = 0
+    for _ in 0..random.pick(12) {
+        now += random.pick(300).to_i64()
+        if random.pick(3) == 0 {
+            g.offer = true
+            g.completion = random.pick(2) == 0
+        }
+        let _ = g.expired(now)
+        let i = random.pick(4)
+        pressed[i] = !pressed[i] || random.pick(3) == 0
+        let action = g.key(Press { key: keys[i], down: pressed[i], now })
+        if action is .Pass | .ReplayTabThenKey { seen[i] = pressed[i] }
+    }
+    for i in 0..4u64 {
+        if pressed[i] && g.key(Press { key: keys[i], down: false, now }) == .Pass { seen[i] = false }
+    }
+    assert seen == [false, false, false, false]
+}
