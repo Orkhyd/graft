@@ -1,5 +1,5 @@
 name: build
-on: [push, workflow_dispatch]
+on: { push: { paths-ignore: ["docs/**", "**.md", "LICENSE"] }, workflow_dispatch: {} }
 permissions: { contents: read }
 env:
   BLOOD: 0.0.24

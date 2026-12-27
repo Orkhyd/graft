@@ -1,6 +1,10 @@
-<h1 align="center"><img src="docs/logo.webp" alt="Graft" width="640"></h1>
+<h1 align="center"><img src="docs/wordmark.webp" alt="Graft" width="720"></h1>
+<p align="center">Your next line, grown from what you write. For any prompt or message on Windows.</p>
+<p align="center"><a href="https://github.com/Orkhyd/graft/actions/workflows/build.yml"><img src="https://github.com/Orkhyd/graft/actions/workflows/build.yml/badge.svg" alt="build"></a> · <a href="https://orkhyd.github.io/graft/">See it move</a></p>
 
-Your next line, grown from what you are writing. For Windows, written in [Blood](https://github.com/anomalyco/blood) 0.0.24, without a C file. It began as [Cue](https://github.com/Orkhyd/cue), in C#.
+![Grey suggestion after the text being typed, with the Tab Tab hint](docs/preview.png)
+
+Written in [Blood](https://github.com/anomalyco/blood) 0.0.24, without a C file. It began as [Cue](https://github.com/Orkhyd/cue), in C#.
 
 - **Right Ctrl** in a prompt, a chat or a web page: Claude Code writes the rest in grey, right after your text. Tap again for another one.
 - **Tab Tab** adds it. **Enter** adds and sends it. **Esc**, a click or typing on drops it.
@@ -50,4 +54,4 @@ The build needs Clang, the Visual C++ tools and the Windows SDK. GitHub Actions 
 
 ## Credits and licence
 
-[MIT](LICENSE). The ideas and part of the privacy patterns come from [Athren Recall](https://github.com/LucasDuys/athren-recall) for macOS, under the MIT licence in `LICENSE.athren-recall`. Inter, in `fonts`, is under the SIL Open Font License. The wet red look is borrowed from [Blood](https://blood-lang.org); Graft is not affiliated with it.
+[MIT](LICENSE). The ideas and part of the privacy patterns come from [Athren Recall](https://github.com/LucasDuys/athren-recall) for macOS, under the MIT licence in [docs/licences.txt](docs/licences.txt). Inter, in `fonts`, is under the SIL Open Font License. The wet red look is borrowed from [Blood](https://blood-lang.org); Graft is not affiliated with it.

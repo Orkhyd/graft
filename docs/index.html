@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Graft: your next line, grown from what you write</title>
+<meta name="description" content="Graft finds the link you half remember and finishes the sentence you started, in any prompt or message on Windows.">
+<meta property="og:title" content="Graft">
+<meta property="og:description" content="Your next line, grown from what you write. For any prompt or message on Windows.">
+<meta property="og:image" content="https://orkhyd.github.io/graft/preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#0a0a0a">
+<link rel="icon" href="icon.png" type="image/png">
+<style>
+@font-face{font-family:Plex;src:url(plex-400.woff2);font-weight:400;font-display:swap}
+@font-face{font-family:Plex;src:url(plex-600.woff2);font-weight:600;font-display:swap}
+:root{color-scheme:dark;--ground:#0a0a0a;--panel:#151413;--rule:#333;--ink:#f2f2f2;--dim:#979797;--red:#dc1f3a;--hot:#ff4e64}
+*{box-sizing:border-box}
+body{margin:0;background:var(--ground);color:var(--ink);font:400 15.5px/1.7 Plex,"Cascadia Mono",Consolas,monospace}
+a{color:var(--hot);text-decoration:none}a:hover{text-decoration:underline;text-underline-offset:4px}
+a:focus-visible,button:focus-visible{outline:2px solid var(--hot);outline-offset:3px}
+b{font-weight:600}
+.page{width:min(1200px,100% - 2*clamp(18px,4vw,48px));margin-inline:auto}
+nav{display:flex;justify-content:flex-end;gap:24px;padding:22px 0}
+nav a{color:var(--dim)}nav a:hover{color:var(--ink)}
+h1{position:relative;width:min(1000px,100%);margin:0 0 26px;line-height:0}
+h1 img{display:block;width:100%;height:auto}
+h1 .stock{mask:linear-gradient(90deg,#0000,#000 3%,#000 97%,#0000)}
+h1 .scion{position:absolute;left:0;top:0;width:25%;transform-origin:30% 60%;transform:translate(5%,-13%) rotate(9deg);filter:brightness(.42);transition:transform .5s cubic-bezier(.3,1.5,.5,1),filter .3s}
+.wait h1 .scion{animation:sway .5s ease-in-out infinite alternate}
+.on h1 .scion{transform:none;filter:none}
+@keyframes sway{from{transform:translate(5%,-13%) rotate(9deg);filter:brightness(.5)}to{transform:translate(2.5%,-7%) rotate(4deg);filter:brightness(.85)}}
+.lead{font-size:clamp(16px,1.5vw,18px);line-height:1.85;margin:0 0 14px;max-width:52em}
+.stamp{position:relative;display:inline-block;padding:0 .5em;color:#0a0a0a;font-weight:600;text-transform:uppercase;letter-spacing:.02em;line-height:1.45;z-index:0;white-space:nowrap}
+.stamp::before{content:"";position:absolute;inset:0;background:var(--red);z-index:-1;filter:url(#ink)}
+.warn{color:var(--dim);margin:0 0 40px}.warn em{font-style:normal;color:var(--hot)}
+.box{background:var(--panel);border-left:3px solid var(--rule);padding:24px;min-height:122px;font-size:clamp(16px,1.9vw,20px);line-height:1.7;cursor:text;transition:border-color .2s}
+.box:focus{outline:1px solid #555}.wait .box,.on .box{border-color:var(--red)}
+.typed,.ghost{white-space:pre-wrap;overflow-wrap:anywhere}
+.ghost{color:#878787}
+.caret{display:inline-block;width:.55em;height:1.15em;background:var(--red);vertical-align:-.22em;margin:0 1px;animation:caret 1.1s steps(1) infinite}
+@keyframes caret{50%{opacity:0}}
+.dots i{display:inline-block;width:8px;height:8px;background:var(--red);border-radius:0 60% 60% 60%;transform:rotate(45deg);margin-left:9px;animation:dot .45s infinite alternate}.dots i:nth-child(2){animation-delay:.14s}.dots i:nth-child(3){animation-delay:.28s}
+@keyframes dot{from{opacity:.2}}
+kbd{font:600 .8em Plex,monospace;display:inline-block;background:#262626;color:var(--ink);padding:.12em .6em;white-space:nowrap}
+kbd.hit{background:var(--red);color:#fff3ec}.box kbd{margin-left:8px}
+.hands{display:flex;flex-wrap:wrap;gap:12px 26px;margin:20px 0 0}
+button{font:inherit;text-transform:uppercase;letter-spacing:.04em;color:var(--dim);background:none;border:0;border-bottom:1px solid #555;padding:5px 0;cursor:pointer}button:hover{color:var(--ink);border-color:var(--red)}
+.say{min-height:1.7em;color:var(--dim);margin:12px 0 0}
+section{display:grid;grid-template-columns:260px 1fr;gap:26px clamp(28px,4vw,60px);padding:clamp(64px,8vw,112px) 0 0}
+h2{margin:0 0 12px;font-size:19px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;line-height:1.4}
+section>*{min-width:0}
+.rail p{margin:0;color:var(--dim)}
+.rows>div{display:grid;grid-template-columns:190px 1fr;gap:4px 28px;padding:17px 0;border-top:1px solid var(--rule)}
+.rows>div:last-child{border-bottom:1px solid var(--rule)}
+.rows p{margin:0}.rows span{display:block;color:var(--dim)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:36px clamp(28px,4vw,56px)}
+.two h3{margin:0 0 14px;font-size:15.5px}
+.two p{margin:0;padding:13px 0;border-top:1px solid var(--rule);color:var(--dim)}.two b{color:var(--ink)}
+.note{color:var(--dim);margin:30px 0 0;max-width:46em}
+pre{background:var(--panel);border-left:3px solid var(--red);padding:22px 24px;margin:0 0 22px;overflow-x:auto;font:inherit;line-height:1.85}pre i{font-style:normal;color:var(--hot)}
+footer{margin-top:112px;padding:28px 0 56px;border-top:1px solid var(--rule);color:var(--dim)}
+@media(max-width:860px){section{grid-template-columns:1fr}.two{grid-template-columns:1fr}}
+@media(max-width:560px){.rows>div{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:reduce){*,*::before{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="ink" x="-5%" y="-10%" width="110%" height="150%"><feTurbulence type="fractalNoise" baseFrequency=".045 .06" numOctaves="2" seed="5" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="6" xChannelSelector="R" yChannelSelector="G"/></filter></svg>
+<header class="page" id="show">
+<nav><a href="https://github.com/Orkhyd/graft">github ↗</a></nav>
+<h1><img class="stock" src="stock.webp" width="1280" height="323" alt="Graft"><img class="scion" src="scion.webp" width="320" height="323" alt=""></h1>
+<p class="lead">your <span class="stamp">next line</span>, grown from what you write.<br>it finds the <span class="stamp">link you half remember</span> and <span class="stamp">finishes the sentence</span> you started,<br>in any prompt or message on Windows.</p>
+<p class="warn"><em>a graft</em> joins a new shoot to a cut stem, and the two grow on as one.</p>
+<div class="box" id="box" tabindex="0" role="group" aria-label="Demo text box. Press right Ctrl for a suggestion, then Tab twice to add it."><span class="typed" id="typed"></span><span class="caret"></span><span id="after"></span></div>
+<div class="hands"><button id="ask">ask for the next words</button><button id="add">add them</button><button id="find">find a link instead</button></div>
+<p class="say" id="say" role="status"></p>
+</header>
+<main class="page">
+<section><div class="rail"><h2>The keys</h2><p>without a suggestion on screen, every key does what it always did.</p></div>
+<div class="rows">
+<div><div class="k"><kbd>Tab</kbd> <kbd>Tab</kbd></div><p>adds what is shown in grey.<span>a single Tab still goes to the app you are in.</span></p></div>
+<div><div class="k"><kbd>right Ctrl</kbd></div><p>asks Claude for the rest of your sentence, in chats, web pages and agent prompts.<span>not what you meant? tap it again for another one.</span></p></div>
+<div><div class="k"><kbd>Enter</kbd></div><p>adds the completion and sends the message.<span>with a link on offer, Enter sends only what you typed.</span></p></div>
+<div><div class="k"><kbd>Esc</kbd></div><p>drops it. so does typing on.</p></div>
+<div><div class="k">“that tweet i saw”</div><p>mention something you saw, in English or French, and Graft offers the link.<span>with several matches, the up and down arrows go through them.</span></p></div>
+</div></section>
+<section><div class="rail"><h2>What stays, what leaves</h2><p>to find a page again, Graft has to remember what you saw. know what that means before you run it.</p></div>
+<div><div class="two">
+<div><h3><span class="stamp">stays on your PC</span></h3><p><b>your history:</b> the pages you visit and their text, encrypted, with a key that Windows ties to your account. kept for 90 days.</p><p><b>your keys:</b> Graft counts that you typed, to know when to stop offering. it never keeps which key.</p><p><b>never stored:</b> private windows, banks, password managers, and any site you exclude.</p></div>
+<div><h3><span class="stamp">leaves it</span></h3><p><b>when you tap right Ctrl:</b> the text on screen, the window title and your draft go to Claude, through your own Claude Code login.</p><p><b>when you accept a link:</b> its title and address go into your prompt.</p><p><b>if you connect an agent:</b> what it looks up in your history.</p></div>
+</div><p class="note">what looks like a password or a key is hidden first. that works by patterns, so it can miss one.</p></div></section>
+<section><div class="rail"><h2>Made of Blood</h2><p>written in <a href="https://blood-lang.org">Blood</a>, a young language, without a C file and without a framework.</p></div>
+<div class="rows">
+<div><div class="k">one program</div><p>7 MB, about 45 MB of memory at rest.<span>next to it, one font and nothing else.</span></p></div>
+<div><div class="k">the grey text</div><p>drawn with Direct2D over the box you type in.<span>Graft looks at your letters, so both stand on the same row.</span></p></div>
+<div><div class="k">the memory</div><p>one file, encrypted whole before it reaches the disk.<span>search answers in a fraction of a second, over tens of thousands of visits.</span></p></div>
+<div><div class="k">every push</div><p>real keys are pressed in a chat, in a browser and in the tray.<span>on GitHub's own Windows, before you get it.</span></p></div>
+</div></section>
+<section><div class="rail"><h2>Run it</h2><p>no installer yet: you build it from the source. needs Windows, <a href="https://github.com/anomalyco/blood">Blood</a> 0.0.24, Clang, the Visual C++ tools with the Windows SDK, and Claude Code for the completions.</p></div>
+<div><pre>git clone <i>https://github.com/Orkhyd/graft</i>
+cd graft
+blood pkg fetch
+blood build graft.main -o graft.exe
+.\graft.exe</pre><a href="https://github.com/Orkhyd/graft">source on GitHub ↗</a></div></section>
+</main>
+<footer class="page">it began as <a href="https://orkhyd.github.io/cue/">Cue</a>, after <a href="https://github.com/LucasDuys/athren-recall">Athren Recall</a> for macOS by Lucas Duys. the wet red look is borrowed from <a href="https://blood-lang.org">Blood</a>, no affiliation. MIT. <a href="licences.txt">licences</a></footer>
+<script>
+const $=i=>document.getElementById(i),show=$('show'),calm=matchMedia('(prefers-reduced-motion:reduce)').matches
+const lines=[['Thanks for the draft, I will',[' read it tonight and send you my notes tomorrow.',' go through it with the team and come back to you.',' start with the last part, that is where it matters.']],['ok now can you',[' run the tests and tell me if anything breaks',' explain why this version is faster',' write the release notes from the last commits']]]
+const link=['make it move like that tweet I saw yesterday about flying keys',[' → Keyboard keys flying off: https://example.com/flying-keys ']]
+let turn=0,scene=0,pick=0,offer=null,tab=0,mine=false,isLink=false
+const wait=ms=>new Promise(r=>setTimeout(r,ms))
+const light=s=>{show.classList.toggle('wait',s==='wait');show.classList.toggle('on',s==='on');document.documentElement.style.setProperty('--lit',s==='on'?1:0)}
+const keys=n=>`<kbd${n>0?' class="hit"':''}>Tab</kbd><kbd${n>1?' class="hit"':''}>Tab</kbd>`
+const draw=n=>{$('after').innerHTML='<span class="ghost"></span>'+keys(n);$('after').firstChild.textContent=offer}
+function drop(){turn++;offer=null;tab=0;$('after').textContent='';light()}
+async function type(text){drop();const t=turn;$('typed').textContent='';if(calm){$('typed').textContent=text;return true}for(const c of text){if(t!==turn)return false;$('typed').textContent+=c;await wait(34)}return t===turn}
+async function ask(){const [,all]=isLink?link:lines[scene];offer=null;const t=++turn;$('after').innerHTML='<span class="dots"><i></i><i></i><i></i></span>';light('wait');await wait(calm?200:1100);if(t!==turn)return false;offer=all[pick++%all.length];draw(0);light('on');return true}
+async function add(){if(!offer)return;const text=offer;draw(2);const t=++turn;offer=null;await wait(170);if(t!==turn)return;$('typed').textContent+=text;$('after').textContent='';light()}
+async function next(find){isLink=!!find;pick=0;if(!find)scene=(scene+1)%lines.length;return type((isLink?link:lines[scene])[0])}
+async function play(){scene=1;for(let n=0;!mine;n++){if(!await next(n%3===2))return;await wait(500);if(mine||!await ask())return;await wait(2300);if(mine)return;await add();if(calm)return;await wait(2600)}}
+function take(){if(mine)return;mine=true;turn++;const whole=(isLink?link:lines[scene])[0];if(whole.startsWith($('typed').textContent))$('typed').textContent=whole;$('say').textContent='your turn. right Ctrl asks, Tab Tab adds, Esc drops.'}
+const fresh=()=>{const s=$('typed').textContent;return !s||s.length>90||(isLink?link:lines[scene])[1].some(x=>s.endsWith(x))}
+async function tryAsk(){take();if(isLink||fresh()){if(!await next(false))return}await ask()}
+$('ask').onclick=tryAsk
+$('add').onclick=()=>{take();offer?add():$('say').textContent='ask first, then add.'}
+$('find').onclick=async()=>{take();if(await next(true)){await wait(300);ask()}}
+$('box').onfocus=()=>{take();if(!offer&&fresh())next(false)}
+$('box').onkeydown=e=>{
+if(e.key==='Tab'&&offer&&!e.shiftKey){e.preventDefault();if(e.repeat)return;if(tab&&Date.now()-tab<400){tab=0;add()}else{const now=tab=Date.now();draw(1);setTimeout(()=>{if(tab===now){tab=0;if(offer){drop();$('ask').focus()}}},420)}}
+else if(e.key==='Escape'){drop()}
+else if(e.key==='Enter'&&offer&&!isLink){e.preventDefault();add().then(()=>$('say').textContent='added and sent.')}
+else if(e.key==='Backspace'){e.preventDefault();drop();$('typed').textContent=$('typed').textContent.slice(0,-1)}
+else if(e.key.length===1&&!e.ctrlKey&&!e.metaKey&&!e.altKey){e.preventDefault();drop();$('typed').textContent+=e.key}}
+let right=0
+$('box').addEventListener('keydown',e=>{right=e.code==='ControlRight'&&!e.repeat?Date.now():e.code==='ControlRight'?right:0})
+$('box').addEventListener('keyup',e=>{if(e.code==='ControlRight'&&Date.now()-right<350)tryAsk()})
+play()
+</script>
+</body>
+</html>
