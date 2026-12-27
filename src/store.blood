@@ -274,11 +274,6 @@ pub fn Store.get(mut s: Store, id: i64) -> Option<Stored> fails { Error } {
     out
 }
 
-pub fn Store.frequency(mut s: Store, word: str) -> u64 fails { Error } {
-    let wanted = prefix(word)
-    s.number("SELECT count(*) FROM words WHERE words MATCH ?1", [.Text(wanted)])?.to_u64()
-}
-
 pub fn Store.count(mut s: Store) -> u64 fails { Error } { s.number("SELECT count(*) FROM items", [])?.to_u64() }
 
 pub fn Store.count_kind(mut s: Store, kind: Kind) -> u64 fails { Error } {

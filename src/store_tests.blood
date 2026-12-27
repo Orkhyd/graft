@@ -159,3 +159,8 @@ test "marks and counts" {
         Store.close(move s)
     }
 }
+
+/// How many items hold `word`.
+priv fn Store.frequency(mut s: Store, word: str) -> u64 fails { Error } {
+    s.matching([word.clone()], 0, std.i64.MAX, 10)?.frequencies[0]
+}
