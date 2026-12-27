@@ -1,3 +1,4 @@
 .toolchain/
 .db/
 *.exe
+proof/

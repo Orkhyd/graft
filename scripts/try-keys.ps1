@@ -1,0 +1,72 @@
+param([string]$Cue = '.\cue.exe', [string]$Out = '.\proof')
+$ErrorActionPreference = 'Stop'
+$Cue = (Resolve-Path $Cue).Path
+$null = New-Item -ItemType Directory -Force $Out; $Out = (Resolve-Path $Out).Path
+$home2 = "$Out\home"; $null = New-Item -ItemType Directory -Force "$home2\Cue\empty"
+Add-Type -OutputType ConsoleApplication -OutputAssembly "$Out\claude.exe" -TypeDefinition @'
+using System; using System.IO;
+static class P { static void Main() { var asked = Console.In.ReadToEnd(); File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "asked.txt"), asked); System.Threading.Thread.Sleep(300); Console.Write(asked.Contains("<unwanted>") ? "or something else" : "and the rest"); } }
+'@
+Add-Type -OutputType WindowsApplication -OutputAssembly "$Out\Discord.exe" -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition @'
+using System; using System.IO; using System.Drawing; using System.Windows.Forms;
+static class P { [STAThread] static void Main() {
+  var dir = AppDomain.CurrentDomain.BaseDirectory; var sent = 0;
+  var f = new Form { Text = "Chat", Width = 900, Height = 420, StartPosition = FormStartPosition.CenterScreen, TopMost = true, BackColor = Color.FromArgb(24, 24, 24) };
+  var b = new TextBox { Multiline = true, AcceptsTab = true, Left = 30, Top = 220, Width = 820, Height = 90, Font = new Font("Segoe UI", 14), BackColor = Color.FromArgb(40, 40, 40), ForeColor = Color.White };
+  b.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; sent++; } };
+  f.Controls.Add(b); f.Shown += (s, e) => { f.Activate(); b.Focus(); };
+  var t = new Timer { Interval = 40 }; t.Tick += (s, e) => {
+    var ask = Path.Combine(dir, "set.txt"); if (File.Exists(ask)) { b.Text = File.ReadAllText(ask); File.Delete(ask); sent = 0; f.Activate(); b.Focus(); b.SelectionStart = b.Text.Length; }
+    try { File.WriteAllText(Path.Combine(dir, "now.txt"), sent + "|" + b.Text); } catch (IOException) { } };
+  t.Start(); Application.Run(f); } }
+'@
+Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition @'
+using System; using System.Runtime.InteropServices; using System.Drawing;
+public static class Keys2 {
+  [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowW(string c, string t);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  public static void Tap(int vk) { uint x = vk == 0xA3 ? 1u : 0; keybd_event((byte)vk, 0, x, UIntPtr.Zero); System.Threading.Thread.Sleep(40); keybd_event((byte)vk, 0, x | 2, UIntPtr.Zero); System.Threading.Thread.Sleep(40); }
+  public static bool Label() { var h = FindWindowW("CueInBlood", null); return h != IntPtr.Zero && IsWindowVisible(h); }
+  public static void Shot(string path) { var r = System.Windows.Forms.Screen.PrimaryScreen.Bounds; using (var b = new Bitmap(r.Width, r.Height)) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(0, 0, 0, 0, r.Size); b.Save(path); } }
+}
+'@
+$script:bad = 0
+function Now { for ($i = 0; $i -lt 20; $i++) { try { return [IO.File]::ReadAllText("$Out\now.txt") } catch { Start-Sleep -Milliseconds 20 } }; '' }
+function Wait-For([scriptblock]$What, [int]$Ms = 5000) { $c = [Diagnostics.Stopwatch]::StartNew(); while ($c.ElapsedMilliseconds -lt $Ms) { if (& $What) { return $true }; Start-Sleep -Milliseconds 30 }; $false }
+function Check($Name, $Ok) { if ($Ok) { "ok   $Name" } else { $script:bad++; "FAIL $Name   box: $(Now)  label: $([Keys2]::Label())" } }
+function Set-Draft($Text) { [IO.File]::WriteAllText("$Out\set.txt", $Text); $null = Wait-For { (Now) -eq "0|$Text" }; Start-Sleep -Milliseconds 150 }
+function Ask { [Keys2]::Tap(0xA3); $null = Wait-For { Test-Path "$Out\asked.txt" }; Start-Sleep -Milliseconds 900; Remove-Item "$Out\asked.txt" -ErrorAction SilentlyContinue }
+
+$env:PATH = "$Out;$env:PATH"; $env:LOCALAPPDATA = $home2
+$chat = Start-Process "$Out\Discord.exe" -PassThru
+$app = Start-Process $Cue -PassThru -WindowStyle Minimized
+try {
+    $null = Wait-For { Test-Path "$Out\now.txt" }; Start-Sleep 2
+    Set-Draft 'see you there'
+    [Keys2]::Tap(0xA3); Check 'right Ctrl asks Claude' (Wait-For { Test-Path "$Out\asked.txt" })
+    Start-Sleep -Milliseconds 900
+    Check 'Claude gets the draft' ((Get-Content "$Out\asked.txt" -Raw) -match '<draft>see you there</draft>')
+    Remove-Item "$Out\asked.txt" -ErrorAction SilentlyContinue
+    Check 'the label shows, and nothing is typed yet' ([Keys2]::Label() -and (Now) -eq '0|see you there')
+    [Keys2]::Shot("$Out\label.png")
+    [Keys2]::Tap(9); [Keys2]::Tap(9)
+    Check 'Tab Tab adds it' (Wait-For { (Now) -eq '0|see you there and the rest' })
+    Check 'the label goes' (-not [Keys2]::Label())
+    Set-Draft 'one'; Ask; [Keys2]::Tap(0x1B); Start-Sleep -Milliseconds 300
+    Check 'Esc drops it' ((Now) -eq '0|one' -and -not [Keys2]::Label())
+    Set-Draft 'two'; Ask; Ask; [Keys2]::Tap(9); [Keys2]::Tap(9)
+    Check 'asking again gives another' (Wait-For { (Now) -eq '0|two or something else' })
+    Set-Draft 'three'; Ask; [Keys2]::Tap(13)
+    Check 'Enter adds and sends once' (Wait-For { (Now) -eq '1|three and the rest' }); Start-Sleep -Milliseconds 400
+    Check 'and only once' ((Now) -eq '1|three and the rest')
+    Set-Draft 'four'; Ask; [Keys2]::Tap(9); Start-Sleep -Milliseconds 900
+    Check 'a single Tab still reaches the app' ((Now) -eq "0|four`t")
+    Set-Draft 'five'; [Keys2]::Tap(13); Start-Sleep -Milliseconds 200
+    Check 'without an offer, Enter is just Enter' ((Now) -eq '1|five')
+    Set-Draft 'six'; Ask; [Keys2]::Tap(0x41); Start-Sleep -Milliseconds 300
+    Check 'typing on drops it' ((Now) -eq '0|sixa' -and -not [Keys2]::Label())
+    Check 'Cue is still running' (-not $app.HasExited)
+}
+finally { [Keys2]::Shot("$Out\end.png"); $app, $chat | Where-Object { -not $_.HasExited } | Stop-Process -Force }
+if ($script:bad) { exit 1 }
