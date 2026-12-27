@@ -113,8 +113,11 @@ pub fn View.taken(mut v: View, now: i64) {
 }
 
 /// Goes at once, because the app now shows the same text itself.
-pub fn View.finish(mut v: View) needs { cue.win.User, cue.com.Ole, std.Unsafe } {
-    if v.scene is .Beside { .. } { return }
+pub fn View.finish(mut v: View, now: i64) needs { cue.win.User, cue.com.Ole, std.Unsafe } {
+    if v.scene is .Beside { .. } {
+        v.leave(now)
+        return
+    }
     v.clear()
     let _ = cue.win.User.show(v.canvas.window, 0)
 }

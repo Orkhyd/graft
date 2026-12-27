@@ -180,7 +180,7 @@ priv fn App.receive(mut a: App, n: cue.note.Note) needs { cue.win.User, cue.win.
         .Hide => {
             s.gate.busy = false
             a.shown = .None
-            a.view.finish()
+            a.view.finish(now())
         }
     }
     cue.win.put(a.at, s)
