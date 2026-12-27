@@ -48,4 +48,6 @@ The build needs Clang, the Visual C++ tools and the Windows SDK. GitHub Actions 
 | `query`, `search`, `mcp`, `commands` | finding it again |
 | `app`, `tray`, `note`, `win`, `com` | the window, the tray icon, and Windows itself |
 
-Inter, in `fonts`, is under the SIL Open Font License.
+## Credits and licence
+
+[MIT](LICENSE). The ideas and part of the privacy patterns come from [Athren Recall](https://github.com/LucasDuys/athren-recall) for macOS, under the MIT licence in `LICENSE.athren-recall`. Inter, in `fonts`, is under the SIL Open Font License. The wet red look is borrowed from [Blood](https://blood-lang.org); Graft is not affiliated with it.
