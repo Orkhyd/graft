@@ -34,6 +34,8 @@ pub struct Gate {
     priv app_enter: bool = false
 }
 
+pub fn Gate.new() -> Gate { Gate {} }
+
 pub fn Gate.key(mut g: Gate, p: Press) -> Action {
     if p.key == RIGHT_CTRL { return ctrl(mut g, p) }
     if p.down { g.mouse_down() }

@@ -1,0 +1,24 @@
+namespace cue.ask
+
+test "secrets never reach Claude" {
+    assert scrubbed("use sk-ant-REDACTED now") == "use [hidden] now"
+    assert scrubbed("Password: hunter22") == "Password: [hidden]"
+    assert scrubbed("mot de passe = été") == "mot de passe = [hidden]"
+    assert scrubbed("postgres://me:pw@host/db") == "[hidden]"
+    assert scrubbed("card 4111111111111111") == "card [hidden]"
+    assert scrubbed("a\n-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\nb") == "a\n[hidden]\n[hidden]\nb"
+}
+
+test "plain words stay" {
+    assert scrubbed("a task-list-of-many-things") == "a task-list-of-many-things"
+    assert scrubbed("the task-list is 12 items long, see https://a.b/c") == "the task-list is 12 items long, see https://a.b/c"
+}
+
+test "Claude gets the end of a long screen, cut between letters" {
+    let long = std.text.repeat("é", 7000)
+    let asked = prompt(Question { app: "T3 Code", agent: true, screen: "$long end", draft: "fix", unwanted: ["it"] })
+    assert asked.contains(" end\n</screen>")
+    assert asked.len() < 12_600
+    assert asked.contains("<draft>fix</draft>")
+    assert asked.contains("<unwanted>it</unwanted>")
+}

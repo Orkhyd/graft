@@ -1,0 +1,366 @@
+namespace cue.app
+
+const CLASS: str = "CueInBlood"
+const TITLE: str = "Cue in Blood"
+const OTHER_CUE: str = "Local\\Cue.App"
+const STATE: i32 = -21
+
+const NOTE: u32 = 0x8001
+const ASK: u32 = 0x8002
+const INSERT: u32 = 0x8003
+const STOP: u32 = 0x8004
+const PAINT: u32 = 0x000F
+const TIMER: u32 = 0x0113
+const HOLD: u64 = 1
+const FADE: u64 = 2
+
+const INK: u32 = 0x00F2F2F2
+const RED: u32 = 0x003A1FDC
+const GROUND: u32 = 0x000A0A0A
+
+const AGENTS: [str; 6] = ["T3 Code", "Claude", "Codex", "ChatGPT", "Cursor", "OpenCode"]
+const TERMINALS: [str; 2] = ["WindowsTerminal", "WindowsTerminalPreview"]
+const CHATS: [str; 9] = ["Discord", "Slack", "ms-teams", "WhatsApp", "WhatsApp.Root", "Signal", "Telegram", "olk", "OUTLOOK"]
+
+/// What the two threads and Windows' callbacks share. Only the window's own thread changes it.
+@derive(Copy)
+struct App {
+    gate: cue.keys.Gate
+    window: u64 = 0
+    hook: u64 = 0
+    worker: u32 = 0
+    ticket: u64 = 0
+    font: u64 = 0
+    text: u64 = 0
+}
+
+@derive(Copy, Eq)
+enum Kind { Busy, Suggest, Say }
+
+@derive(Copy)
+struct Note { ticket: u64, kind: Kind, box: cue.win.Rect, text: u64 }
+
+struct Pending { window: u64, draft: str, answer: str }
+
+pub fn named(list: [str], app: str) -> bool {
+    let small = std.text.lower(app)
+    for name in list {
+        let wanted = std.text.lower(name)
+        if small == wanted || small.starts_with("$wanted ") { return true }
+    }
+    false
+}
+
+pub extern service Callbacks {
+    @c_symbol("cue_on_key")
+    fn key() -> std.ffi.CFn<fn(i32, u64, u64) -> i64>;
+    @c_symbol("cue_on_message")
+    fn message() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> i64>;
+    @c_symbol("cue_worker")
+    fn work() -> std.ffi.CFn<fn(u64) -> u32>;
+}
+
+@c_fn("cue_on_key")
+pub fn on_key(code: i32, message: u64, data: u64) -> i64 {
+    provide { std.Unsafe, cue.win.User, cue.win.Kernel, cue.com.Ole } {
+        if code >= 0 && handled(message == 0x0100 || message == 0x0104, data) { 1 } else { cue.win.User.next_hook(0, code, message, data) }
+    }
+}
+
+priv fn state_at() -> u64 needs { cue.win.User, cue.com.Ole, std.Unsafe } {
+    let class = cue.win.wide(CLASS)
+    if class == 0 { return 0 }
+    defer cue.com.Ole.free(class)
+    let window = cue.win.User.find(class, 0)
+    if window == 0 { 0 } else { cue.win.User.data(window, STATE) }
+}
+
+priv fn handled(down: bool, data: u64) -> bool needs { cue.win.User, cue.win.Kernel, cue.com.Ole, std.Unsafe } {
+    if cue.win.take<u64>(data + 16) == cue.win.SECRET_TAG { return false }
+    let at = state_at()
+    if at == 0 { return false }
+    let app = cue.win.take<App>(at)
+    let key = cue.win.take<u32>(data)
+    let action = app.gate.key(cue.keys.Press { key, down, modifiers: cue.win.modifiers(), now: cue.win.Kernel.ticks().to_i64() })
+    let taken = match action {
+        .Pass => {
+            let modifier = (key >= 0xA0 && key <= 0xA5) || key == 0x5B || key == 0x5C
+            if down && !modifier && (app.gate.busy || app.gate.offer) { drop_it(mut app) }
+            false
+        }
+        .Reply => {
+            app.ticket += 1
+            app.gate.offer = false
+            app.gate.busy = true
+            cue.win.User.post_thread(app.worker, STOP, 0, 0)
+            cue.win.User.post_thread(app.worker, ASK, app.ticket, 0)
+            false
+        }
+        .Swallow => {
+            if app.gate.held.is_some() && down { cue.win.User.timer(app.window, HOLD, (cue.keys.DOUBLE_MS + 20).to_u32(), 0) }
+            true
+        }
+        .Accept | .AcceptAndSend => {
+            cue.win.User.show(app.window, 0)
+            cue.win.User.post_thread(app.worker, INSERT, if action is .AcceptAndSend { 1u64 } else { 0u64 }, 0)
+            true
+        }
+        .Dismiss => {
+            drop_it(mut app)
+            true
+        }
+        .ReplayTabThenKey => {
+            cue.win.User.show(app.window, 0)
+            cue.win.press(cue.keys.TAB)
+            cue.win.press_down(key)
+            true
+        }
+        .Next | .Previous => true
+    }
+    cue.win.put(at, app)
+    taken
+}
+
+priv fn drop_it(mut app: App) needs { cue.win.User } {
+    app.ticket += 1
+    app.gate.offer = false
+    app.gate.busy = false
+    cue.win.User.post_thread(app.worker, STOP, 0, 0)
+    let _ = cue.win.User.show(app.window, 0)
+}
+
+@c_fn("cue_on_message")
+pub fn on_message(window: u64, message: u32, w: u64, l: u64) -> i64 {
+    provide { std.Unsafe, cue.win.User, cue.win.Gdi, cue.win.Kernel, cue.com.Ole } {
+        let at = cue.win.User.data(window, STATE)
+        if at == 0 { return cue.win.User.default(window, message, w, l) }
+        if message == PAINT {
+            paint(window, cue.win.take<App>(at))
+            return 0
+        }
+        if message == NOTE {
+            let app = cue.win.take<App>(at)
+            receive(mut app, l)
+            cue.win.put(at, app)
+            return 0
+        }
+        if message == TIMER {
+            cue.win.User.stop_timer(window, w)
+            let app = cue.win.take<App>(at)
+            let late = w == HOLD && app.gate.expired(cue.win.Kernel.ticks().to_i64())
+            cue.win.put(at, app)
+            if late || (w == FADE && !app.gate.busy && !app.gate.offer) { cue.win.User.show(window, 0) }
+            if late { cue.win.press(cue.keys.TAB) }
+            return 0
+        }
+        cue.win.User.default(window, message, w, l)
+    }
+}
+
+priv fn receive(mut app: App, from: u64) needs { cue.win.User, cue.win.Gdi, cue.com.Ole, std.Unsafe } {
+    let note = cue.win.take<Note>(from)
+    cue.com.Ole.free(from)
+    if note.ticket != app.ticket {
+        cue.com.Ole.free(note.text)
+        return
+    }
+    if app.text != 0 { cue.com.Ole.free(app.text) }
+    app.text = note.text
+    app.gate.busy = note.kind == .Busy
+    app.gate.offer = note.kind == .Suggest
+    app.gate.completion = true
+    app.gate.choices = 1
+    show(app, note.box)
+    if note.kind == .Say {
+        let _ = cue.win.User.timer(app.window, FADE, 4000, 0)
+    }
+}
+
+/// Puts the label just above the text box, or inside it when there is no room.
+priv fn show(app: App, box: cue.win.Rect) needs { cue.win.User, cue.win.Gdi, cue.com.Ole, std.Unsafe } {
+    let area = cue.com.Ole.alloc(16)
+    if area == 0 { return }
+    defer cue.com.Ole.free(area)
+    let widest = std.num.max(320i32, std.num.min(box.right - box.left, 900i32))
+    cue.win.put(area, cue.win.Rect { left: 0, top: 0, right: widest - 28, bottom: 0 })
+    let dc = cue.win.User.dc(app.window)
+    let before = cue.win.Gdi.select(dc, app.font)
+    cue.win.User.draw(dc, app.text, -1, area, 0x0C10)
+    cue.win.Gdi.select(dc, before)
+    cue.win.User.free_dc(app.window, dc)
+    let size = cue.win.take<cue.win.Rect>(area)
+    let (w, h) = (size.right + 28, size.bottom + 20)
+    let tall = box.bottom - box.top > 400
+    let top = if tall { box.bottom - h - 90 } else if box.top > h + 12 { box.top - h - 8 } else { box.bottom + 8 }
+    cue.win.User.place(app.window, -1, box.left, top, w, h, 0x0050)
+    let _ = cue.win.User.repaint(app.window, 0, 1)
+}
+
+priv fn paint(window: u64, app: App) needs { cue.win.User, cue.win.Gdi, cue.com.Ole, std.Unsafe } {
+    let job = cue.com.Ole.alloc(72)
+    if job == 0 { return }
+    defer cue.com.Ole.free(job)
+    let dc = cue.win.User.begin_paint(window, job)
+    let area = job + 12
+    let whole = cue.win.take<cue.win.Rect>(area)
+    let ground = cue.win.Gdi.brush(GROUND)
+    let red = cue.win.Gdi.brush(RED)
+    cue.win.User.fill(dc, area, ground)
+    cue.win.User.frame(dc, area, red)
+    cue.win.Gdi.delete(ground)
+    cue.win.Gdi.delete(red)
+    cue.win.put(area, cue.win.Rect { left: whole.left + 14, top: whole.top + 10, right: whole.right - 14, bottom: whole.bottom - 10 })
+    cue.win.Gdi.ink(dc, INK)
+    cue.win.Gdi.background(dc, 1)
+    let before = cue.win.Gdi.select(dc, app.font)
+    if app.text != 0 { cue.win.User.draw(dc, app.text, -1, area, 0x0810) }
+    cue.win.Gdi.select(dc, before)
+    let _ = cue.win.User.end_paint(window, job)
+}
+
+@c_fn("cue_worker")
+pub fn work(window: u64) -> u32 {
+    provide { std.Unsafe, cue.win.User, cue.win.Kernel, cue.com.Ole, cue.screen.Desktop, std.sys.Host } { serve(window) }
+    0
+}
+
+priv fn tell(window: u64, ticket: u64, kind: Kind, box: cue.win.Rect, text: str) needs { cue.win.User, cue.com.Ole, std.Unsafe } {
+    let at = cue.com.Ole.alloc(std.mem.size_of<Note>())
+    if at == 0 { return }
+    cue.win.put(at, Note { ticket, kind, box, text: cue.win.wide(text) })
+    let _ = cue.win.User.post(window, NOTE, 0, at)
+}
+
+struct Setup { config: str = "", folder: str = "." }
+
+/// The Claude account and the empty folder the C# version of Cue already uses.
+priv fn setup() -> Setup needs { std.sys.Env, std.sys.Fs } {
+    let home = "${std.sys.Env.var("LOCALAPPDATA") ?? "."}\\Cue"
+    let text = std.sys.Fs.read_text("$home\\settings.json") ?? "{}"
+    let config = match (try std.json.decode<std.json.Value>(text)).ok() {
+        .Some(all) => match all.get_view("ClaudeConfigDir") { .Some(v) => v.as_str() ?? "", .None => "" }
+        .None => ""
+    }
+    Setup { config, folder: "$home\\empty" }
+}
+
+priv fn serve(window: u64) needs { cue.win.User, cue.win.Kernel, cue.com.Ole, cue.screen.Desktop, std.sys.Process, std.sys.Env, std.sys.Fs, std.Unsafe } {
+    let message = cue.com.Ole.alloc(48)
+    let automation = cue.screen.automation()
+    if message == 0 || automation == 0 { return }
+    let settings = setup()
+    let pending: Option<Pending> = .None
+    let unwanted: Vec<str> = []
+    let asked = ""
+    while cue.win.User.get_message(message, 0, 0, 0) > 0 {
+        let kind = cue.win.take<u32>(message + 8)
+        let value = cue.win.take<u64>(message + 16)
+        if kind == ASK {
+            pending = .None
+            let .Some(f) = cue.screen.focused(automation) else {
+                tell(window, value, .Say, cue.win.Rect { left: 40, top: 40, right: 640, bottom: 80 }, "Nothing here can be read.")
+                continue
+            }
+            let terminal = named(TERMINALS, f.app)
+            let agent = terminal || named(AGENTS, f.app)
+            let draft: Option<str> = if terminal { cue.prompt.from_terminal(f.text) } else if f.editable && !f.password { Option.Some(f.text.clone()) } else { .None }
+            let .Some(typed) = draft else {
+                tell(window, value, .Say, f.bounds, if terminal { "Start Claude Code or Codex here first." } else { "Click in a text box first." })
+                continue
+            }
+            if !agent && !named(CHATS, f.app) {
+                tell(window, value, .Say, f.bounds, "${f.app} is not in Cue's list of apps.")
+                continue
+            }
+            if asked != typed {
+                unwanted.clear()
+                asked = typed.clone()
+            }
+            tell(window, value, .Busy, f.bounds, "...")
+            let screen = if terminal { f.text.clone() } else { cue.screen.page(automation, f.window) }
+            let question = cue.ask.Question { app: f.app.clone(), agent, screen, draft: typed.clone(), unwanted: unwanted.clone() }
+            let words = try {
+                cue.ask.claude(question, settings.config, settings.folder, { => cue.win.User.peek_message(message, 0, STOP, STOP, 1) != 0 })?
+            } catch {
+                cue.ask.Error { why } => {
+                    tell(window, value, .Say, f.bounds, why)
+                    continue
+                }
+            }
+            if words.trim().is_empty() {
+                tell(window, value, .Say, f.bounds, "Claude had nothing to add.")
+                continue
+            }
+            unwanted.push(words.clone())
+            tell(window, value, .Suggest, f.bounds, "$words    [Tab Tab]")
+            pending = .Some(Pending { window: f.window, draft: move typed, answer: move words })
+        }
+        if kind == INSERT {
+            if pending is .Some(p) { insert(automation, p, value == 1) }
+            pending = .None
+            unwanted.clear()
+        }
+    }
+}
+
+priv fn draft_now(automation: u64) -> Option<(u64, str)> needs { cue.com.Ole, cue.screen.Desktop, std.Unsafe } {
+    let .Some(f) = cue.screen.focused(automation) else { return .None }
+    let draft = if named(TERMINALS, f.app) { cue.prompt.from_terminal(f.text) ?? "" } else { f.text.clone() }
+    .Some((f.window, draft))
+}
+
+priv fn bare(s: str) -> str { cue.prompt.one_line(s).replace(" ", "") }
+
+/// Types the answer if the box still holds the same draft, and sends it only once all of it has arrived.
+priv fn insert(automation: u64, p: Pending, send: bool) needs { cue.win.User, cue.win.Kernel, cue.com.Ole, cue.screen.Desktop, std.Unsafe } {
+    let .Some((window, draft)) = draft_now(automation) else { return }
+    if window != p.window || draft != p.draft { return }
+    cue.win.type_text(p.answer)
+    if !send { return }
+    let whole = bare("${p.draft}${p.answer}")
+    for _ in 0..100 {
+        cue.win.Kernel.sleep(20)
+        let .Some((there, now)) = draft_now(automation) else { return }
+        if there != p.window { return }
+        if bare(now) == whole {
+            cue.win.Kernel.sleep(60)
+            if cue.screen.Desktop.foreground() == p.window { cue.win.press(cue.keys.ENTER) }
+            return
+        }
+    }
+}
+
+@derive(Copy)
+@repr(C)
+struct WindowClass { size: u32, style: u32, callback: std.ffi.CFn<fn(u64, u32, u64, u64) -> i64>, extra: u64, module: u64, icon: u64, cursor: u64, brush: u64, menu: u64, name: u64, small: u64 }
+
+/// Runs until the program is closed. Answers why it could not start.
+pub fn run() -> Option<str> needs { cue.win.User, cue.win.Gdi, cue.win.Kernel, cue.com.Ole, Callbacks, std.Unsafe } {
+    let other = cue.win.Kernel.open_mutex(0x0010_0000, 0, cue.win.wide(OTHER_CUE))
+    if other != 0 { return .Some("The C# Cue is running. Exit it from the tray first: two would answer the same keys.") }
+    cue.win.User.dpi_aware(-4)
+    let module = cue.win.Kernel.module(0)
+    let name = cue.win.wide(CLASS)
+    let class = cue.com.Ole.alloc(80)
+    let at = cue.com.Ole.alloc(std.mem.size_of<App>())
+    let message = cue.com.Ole.alloc(48)
+    if name == 0 || class == 0 || at == 0 || message == 0 { return .Some("Out of memory.") }
+    cue.win.put(class, WindowClass { size: 80, style: 0, callback: Callbacks.message(), extra: 0, module, icon: 0, cursor: 0, brush: 0, menu: 0, name, small: 0 })
+    cue.win.User.register(class)
+    let window = cue.win.User.create(0x0808_00A8, name, cue.win.wide(TITLE), 0x8000_0000, 0, 0, 10, 10, 0, 0, module, 0)
+    if window == 0 { return .Some("Windows refused the label.") }
+    let height = -(cue.win.User.dpi(window).to_i32() * 15 / 96)
+    let app = App { gate: cue.keys.Gate.new(), window }
+    app.font = cue.win.Gdi.font(height, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, cue.win.wide("Cascadia Mono"))
+    let worker: u32 = 0
+    if cue.win.Kernel.thread(0, 0, Callbacks.work(), window, 0, mut worker) == 0 { return .Some("Windows refused the second thread.") }
+    app.worker = worker
+    cue.win.put(at, app)
+    cue.win.User.set_data(window, STATE, at)
+    cue.win.User.layered(window, 0, 245, 2)
+    let hook = cue.win.User.hook(13, Callbacks.key(), module, 0)
+    if hook == 0 { return .Some("Windows refused the keyboard hook.") }
+    while cue.win.User.get_message(message, 0, 0, 0) > 0 { cue.win.User.dispatch(message) }
+    cue.win.User.unhook(hook)
+    .None
+}

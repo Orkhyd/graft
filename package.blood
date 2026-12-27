@@ -5,7 +5,14 @@ Package {
         symbols: [
             "GetForegroundWindow", "GetWindowThreadProcessId", "GetWindowTextW", "OpenProcess", "QueryFullProcessImageNameW", "CloseHandle",
             "CoInitializeEx", "CoCreateInstance", "CoTaskMemAlloc", "CoTaskMemFree", "DispCallFunc", "SysStringLen", "SysFreeString", "VariantClear",
+            "FindWindowW", "RegisterClassExW", "CreateWindowExW", "DefWindowProcW", "SetWindowLongPtrW", "GetWindowLongPtrW",
+            "SetLayeredWindowAttributes", "SetWindowPos", "ShowWindow", "InvalidateRect", "BeginPaint", "EndPaint",
+            "GetDC", "ReleaseDC", "DrawTextW", "FillRect", "FrameRect", "SetWindowsHookExW", "UnhookWindowsHookEx",
+            "CallNextHookEx", "GetAsyncKeyState", "SendInput", "GetMessageW", "PeekMessageW", "DispatchMessageW",
+            "PostMessageW", "PostThreadMessageW", "SetTimer", "KillTimer", "SetProcessDpiAwarenessContext", "GetDpiForWindow",
+            "CreateFontW", "CreateSolidBrush", "SelectObject", "DeleteObject", "SetTextColor", "SetBkMode", "GetModuleHandleW",
+            "CreateThread", "GetTickCount64", "Sleep", "OpenMutexW",
         ]
-        windows: Link { libs: ["user32", "ole32", "oleaut32"] }
+        windows: Link { libs: ["user32", "ole32", "oleaut32", "gdi32"] }
     }
 }

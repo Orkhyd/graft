@@ -16,25 +16,34 @@ pub struct Focus {
     pub text: str
     pub editable: bool
     pub password: bool
+    pub bounds: cue.win.Rect
 }
 
 const QUERY_LIMITED: u32 = 0x1000
 const IN_PROCESS_SERVER: u32 = 1
 const APARTMENT: u32 = 2
-const LONGEST_TEXT: u32 = 8000
+const LONGEST_DRAFT: u32 = 8000
+const LONGEST_PAGE: u32 = 40000
 
+const AUTOMATION_FROM_WINDOW: u64 = 6
 const AUTOMATION_FOCUSED: u64 = 8
+const AUTOMATION_CONDITION: u64 = 23
+const ELEMENT_FIND: u64 = 5
 const ELEMENT_PROPERTY: u64 = 10
 const ELEMENT_PATTERN: u64 = 16
 const TEXT_DOCUMENT: u64 = 7
 const RANGE_TEXT: u64 = 12
 
+const BOUNDS: u32 = 30001
 const CONTROL_TYPE: u32 = 30003
 const IS_PASSWORD: u32 = 30019
 const VALUE_TEXT: u32 = 30045
 const VALUE_READ_ONLY: u32 = 30046
 const TEXT_PATTERN: u32 = 10014
 const EDIT: u32 = 50004
+const DOCUMENT: u32 = 50030
+const DESCENDANTS: u32 = 4
+const VT_I4: u64 = 3
 
 const VT_EMPTY: u16 = 0
 const VT_BSTR: u16 = 8
@@ -126,20 +135,63 @@ priv fn property(element: u64, id: u32) -> Property needs { cue.com.Ole, std.Uns
 
 priv fn text_of(element: u64) -> str needs { cue.com.Ole, std.Unsafe } {
     if property(element, VALUE_TEXT) is .Text(text) && !text.is_empty() { return text }
-    try { document_text(element)? } catch { cue.com.Error.Failed { .. } | cue.com.Error.OutOfMemory => "" }
+    document_text(element, LONGEST_DRAFT) ?? ""
 }
 
-priv fn document_text(element: u64) -> str needs { cue.com.Ole, std.Unsafe } fails { cue.com.Error } {
+priv fn document_text(element: u64, longest: u32) -> str needs { cue.com.Ole, std.Unsafe } fails { cue.com.Error } {
     let pattern = object_from(element, ELEMENT_PATTERN, [.Int(TEXT_PATTERN)])?
     if pattern == 0 { return "" }
     defer cue.com.release(pattern)
     let range = object_from(pattern, TEXT_DOCUMENT, [])?
     if range == 0 { return "" }
     defer cue.com.release(range)
-    let text = object_from(range, RANGE_TEXT, [.Int(LONGEST_TEXT)])?
+    let text = object_from(range, RANGE_TEXT, [.Int(longest)])?
     if text == 0 { return "" }
     defer cue.com.Ole.free_bstr(text)
     wide(text, cue.com.Ole.bstr_len(text).to_u64())
+}
+
+/// The four numbers UI Automation gives as an array of doubles: left, top, width, height.
+priv fn bounds_of(element: u64) -> cue.win.Rect needs { cue.com.Ole, std.Unsafe } {
+    let none = cue.win.Rect { left: 0, top: 0, right: 0, bottom: 0 }
+    let out = cue.com.Ole.alloc(24)
+    if out == 0 { return none }
+    defer cue.com.Ole.free(out)
+    cue.win.put<u64>(out, 0)
+    let asked = try {
+        cue.com.call(element, ELEMENT_PROPERTY, [.Int(BOUNDS), .Word(out)])?
+        true
+    } catch { cue.com.Error.Failed { .. } | cue.com.Error.OutOfMemory => false }
+    if !asked || cue.win.take<u16>(out) != 0x2005 { return none }
+    let numbers = cue.win.take<u64>(cue.win.take<u64>(out + 8) + 16)
+    let left = cue.win.take<f64>(numbers).to_i32()
+    let top = cue.win.take<f64>(numbers + 8).to_i32()
+    let found = cue.win.Rect { left, top, right: left + cue.win.take<f64>(numbers + 16).to_i32(), bottom: top + cue.win.take<f64>(numbers + 24).to_i32() }
+    cue.com.Ole.variant_clear(out)
+    found
+}
+
+/// The text of the page or conversation in `window`, or nothing if the app does not share it.
+pub fn page(automation: u64, window: u64) -> str needs { cue.com.Ole, std.Unsafe } {
+    page_text(automation, window) ?? ""
+}
+
+priv fn page_text(automation: u64, window: u64) -> str needs { cue.com.Ole, std.Unsafe } fails { cue.com.Error } {
+    let root = object_from(automation, AUTOMATION_FROM_WINDOW, [.Word(window)])?
+    if root == 0 { return "" }
+    defer cue.com.release(root)
+    let wanted = cue.com.Ole.alloc(24)
+    if wanted == 0 { fail cue.com.Error.OutOfMemory }
+    defer cue.com.Ole.free(wanted)
+    cue.win.put<u64>(wanted, VT_I4)
+    cue.win.put<u64>(wanted + 8, DOCUMENT.to_u64())
+    let condition = object_from(automation, AUTOMATION_CONDITION, [.Int(CONTROL_TYPE), .Word(wanted)])?
+    if condition == 0 { return "" }
+    defer cue.com.release(condition)
+    let document = object_from(root, ELEMENT_FIND, [.Int(DESCENDANTS), .Word(condition)])?
+    if document == 0 { return "" }
+    defer cue.com.release(document)
+    document_text(document, LONGEST_PAGE)?
 }
 
 /// What has the keyboard now. Nothing is read from a password box.
@@ -153,6 +205,7 @@ pub fn focused(automation: u64) -> Option<Focus> needs { Desktop, cue.com.Ole, s
     let editable = property(element, VALUE_READ_ONLY) == Property.Number { n: 0 } || property(element, CONTROL_TYPE) == Property.Number { n: EDIT }
     .Some(Focus {
         window, password, editable
+        bounds: bounds_of(element)
         app: app_of(window)
         title: title_of(window)
         text: if password { "" } else { text_of(element) }

@@ -1,17 +1,21 @@
 namespace cue
 
-/// Says what Cue can see of the text box in front, without printing its text.
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    let line = provide { std.Unsafe, cue.com.Ole, cue.screen.Desktop } {
-        let automation = cue.screen.automation()
-        if automation == 0 {
-            "no accessibility service"
-        } else {
-            match cue.screen.focused(automation) {
-                .Some(f) => "app=${f.app} title=${f.title.len()} text=${f.text.len()} editable=${f.editable} password=${f.password}"
-                .None => "nothing has the keyboard"
-            }
-        }
+pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    if std.sys.Env.arg(1) is .Some(word) && word == "read" {
+        let sizes = provide { std.Unsafe, cue.com.Ole, cue.screen.Desktop } { seen() }
+        std.sys.Stdio.write_out("$sizes\n")?
+        return
     }
-    std.sys.Stdio.write_out("$line\n")?
+    std.sys.Stdio.write_out("Cue in Blood is running. Tap right Ctrl in a prompt. Close this window to stop it.\n")?
+    let problem = provide { std.Unsafe, cue.win.User, cue.win.Gdi, cue.win.Kernel, cue.com.Ole, cue.app.Callbacks } { cue.app.run() }
+    if problem is .Some(why) { std.sys.Stdio.write_out("$why\n")? }
+}
+
+/// What Cue can see of the text box in front: sizes only, never its text.
+priv fn seen() -> str needs { std.Unsafe, cue.com.Ole, cue.screen.Desktop } {
+    let automation = cue.screen.automation()
+    if automation == 0 { return "no accessibility service" }
+    let .Some(f) = cue.screen.focused(automation) else { return "nothing has the keyboard" }
+    let b = f.bounds
+    "app=${f.app} text=${f.text.len()} page=${cue.screen.page(automation, f.window).len()} editable=${f.editable} password=${f.password} at ${b.left},${b.top} ${b.right},${b.bottom}"
 }

@@ -53,5 +53,5 @@ pub fn call(object: u64, slot: u64, args: Vec<Arg>) needs { Ole, std.Unsafe } fa
 
 /// Gives back one reference to a COM object.
 pub fn release(object: u64) needs { Ole, std.Unsafe } {
-    try { call(object, SLOT_RELEASE, [])? } catch { Error.Failed { .. } | Error.OutOfMemory => () }
+    let _ = (try call(object, SLOT_RELEASE, [])).ok()
 }
