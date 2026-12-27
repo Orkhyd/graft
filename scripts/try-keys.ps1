@@ -27,6 +27,10 @@ public static class Keys2 {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowW(string c, string t);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   public static void Tap(int vk) { uint x = vk == 0xA3 ? 1u : 0; keybd_event((byte)vk, 0, x, UIntPtr.Zero); System.Threading.Thread.Sleep(40); keybd_event((byte)vk, 0, x | 2, UIntPtr.Zero); System.Threading.Thread.Sleep(40); }
+  [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  public static void TrayMenu() { SetCursorPos(500, 500); PostMessageW(FindWindowW("CueInBlood", null), 0x8005, IntPtr.Zero, (IntPtr)0x0205); }
+  public static bool MenuOpen() { return FindWindowW("#32768", null) != IntPtr.Zero; }
   public static bool Label() { var h = FindWindowW("CueInBlood", null); return h != IntPtr.Zero && IsWindowVisible(h); }
   public static void Shot(string path) { var r = System.Windows.Forms.Screen.PrimaryScreen.Bounds; using (var b = new Bitmap(r.Width, r.Height)) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(0, 0, 0, 0, r.Size); b.Save(path); } }
 }
@@ -40,7 +44,7 @@ function Ask { [Keys2]::Tap(0xA3); $null = Wait-For { Test-Path "$Out\asked.txt"
 
 $env:PATH = "$Out;$env:PATH"; $env:LOCALAPPDATA = $home2
 $chat = Start-Process "$Out\Discord.exe" -PassThru
-$app = Start-Process $Cue -PassThru -WindowStyle Minimized
+$app = Start-Process $Cue -PassThru
 try {
     $null = Wait-For { Test-Path "$Out\now.txt" }; Start-Sleep 2
     Set-Draft 'see you there'
@@ -66,7 +70,16 @@ try {
     Check 'without an offer, Enter is just Enter' ((Now) -eq '1|five')
     Set-Draft 'six'; Ask; [Keys2]::Tap(0x41); Start-Sleep -Milliseconds 300
     Check 'typing on drops it' ((Now) -eq '0|sixa' -and -not [Keys2]::Label())
+    function Pick($Downs) { [Keys2]::TrayMenu(); $null = Wait-For { [Keys2]::MenuOpen() }; Start-Sleep -Milliseconds 200; for ($i = 0; $i -lt $Downs; $i++) { [Keys2]::Tap(0x28) }; if ($Downs -eq 1) { [Keys2]::Shot("$Out\menu.png") }; [Keys2]::Tap(13); Start-Sleep -Milliseconds 400 }
+    function Starts { (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').'Cue in Blood' }
+    Pick 1; Set-Draft 'seven'; Ask
+    Check 'paused from the tray, right Ctrl does nothing' ((Now) -eq '0|seven' -and -not [Keys2]::Label())
+    Pick 1; Set-Draft 'eight'; Ask; [Keys2]::Tap(9); [Keys2]::Tap(9)
+    Check 'and works again after' (Wait-For { (Now) -eq '0|eight and the rest' })
+    Pick 2; Check 'Start with Windows turns on' ((Starts) -eq "`"$Cue`"")
+    Pick 2; Check 'and off' (-not (Starts))
     Check 'Cue is still running' (-not $app.HasExited)
+    Pick 4; Check 'Exit closes it' (Wait-For { $app.HasExited })
 }
 finally { [Keys2]::Shot("$Out\end.png"); $app, $chat | Where-Object { -not $_.HasExited } | Stop-Process -Force }
 if ($script:bad) { exit 1 }

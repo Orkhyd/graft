@@ -25,7 +25,7 @@ jobs:
       - run: blood lint
       - run: blood test --engine vm
       - run: blood build cue.main -o cue.exe
-      - run: .\cue.exe read
+      - run: .\cue.exe read | Out-Host
       - name: Press the real keys
         shell: powershell
         run: .\scripts\try-keys.ps1

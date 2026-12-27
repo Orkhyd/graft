@@ -11,9 +11,9 @@ pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
         std.sys.Stdio.write_out("$answer\n")?
         return
     }
-    std.sys.Stdio.write_out("Cue in Blood is running. Tap right Ctrl in a prompt. Close this window to stop it.\n")?
-    let problem = provide { std.Unsafe, cue.win.User, cue.win.Gdi, cue.win.Kernel, cue.com.Ole, cue.app.Callbacks } { cue.app.run() }
-    if problem is .Some(why) { std.sys.Stdio.write_out("$why\n")? }
+    provide { std.Unsafe, cue.win.User, cue.win.Gdi, cue.win.Kernel, cue.com.Ole, cue.tray.Shell, cue.app.Callbacks } {
+        if cue.app.run() is .Some(why) { cue.tray.warn(why) }
+    }
 }
 
 /// What Cue can see of the text box in front: sizes only, never its text.

@@ -32,6 +32,11 @@ struct App {
     ticket: u64 = 0
     font: u64 = 0
     text: u64 = 0
+    module: u64 = 0
+    picture: u64 = 0
+    grey: u64 = 0
+    paused: bool = false
+    taskbar: u32 = 0
 }
 
 @derive(Copy, Eq)
@@ -80,6 +85,7 @@ priv fn handled(down: bool, data: u64) -> bool needs { cue.win.User, cue.win.Ker
     let at = state_at()
     if at == 0 { return false }
     let app = cue.win.take<App>(at)
+    if app.paused { return false }
     let key = cue.win.take<u32>(data)
     let action = app.gate.key(cue.keys.Press { key, down, modifiers: cue.win.modifiers(), now: cue.win.Kernel.ticks().to_i64() })
     let taken = match action {
@@ -131,11 +137,20 @@ priv fn drop_it(mut app: App) needs { cue.win.User } {
 
 @c_fn("cue_on_message")
 pub fn on_message(window: u64, message: u32, w: u64, l: u64) -> i64 {
-    provide { std.Unsafe, cue.win.User, cue.win.Gdi, cue.win.Kernel, cue.com.Ole } {
+    provide { std.Unsafe, cue.win.User, cue.win.Gdi, cue.win.Kernel, cue.com.Ole, cue.tray.Shell } {
         let at = cue.win.User.data(window, STATE)
         if at == 0 { return cue.win.User.default(window, message, w, l) }
         if message == PAINT {
             paint(window, cue.win.take<App>(at))
+            return 0
+        }
+        if message == cue.tray.CLICKED {
+            if l == 0x0205 || l == 0x0202 { choose(window, at) }
+            return 0
+        }
+        if message == cue.win.take<App>(at).taskbar {
+            let app = cue.win.take<App>(at)
+            cue.tray.add(window, if app.paused { app.grey } else { app.picture }, app.paused)
             return 0
         }
         if message == NOTE {
@@ -154,6 +169,26 @@ pub fn on_message(window: u64, message: u32, w: u64, l: u64) -> i64 {
             return 0
         }
         cue.win.User.default(window, message, w, l)
+    }
+}
+
+/// The state is read again after the menu closes: the keyboard goes on while it is open.
+priv fn choose(window: u64, at: u64) needs { cue.win.User, cue.com.Ole, cue.tray.Shell, std.Unsafe } {
+    let paused = cue.win.take<App>(at).paused
+    let choice = cue.tray.ask(window, paused)
+    let app = cue.win.take<App>(at)
+    match choice {
+        .Pause => {
+            app.paused = !paused
+            drop_it(mut app)
+            app.gate = cue.keys.Gate.new()
+            cue.tray.change(window, if app.paused { app.grey } else { app.picture }, app.paused)
+            cue.win.put(at, app)
+        }
+        .Start => cue.tray.start_with_windows(app.module, !cue.tray.starts_with_windows())
+        .Settings => cue.tray.open_settings()
+        .Exit => cue.win.User.quit(0)
+        .Nothing => ()
     }
 }
 
@@ -342,7 +377,8 @@ priv fn insert(automation: u64, p: Pending, send: bool) needs { cue.win.User, cu
 struct WindowClass { size: u32, style: u32, callback: std.ffi.CFn<fn(u64, u32, u64, u64) -> i64>, extra: u64, module: u64, icon: u64, cursor: u64, brush: u64, menu: u64, name: u64, small: u64 }
 
 /// Runs until the program is closed. Answers why it could not start.
-pub fn run() -> Option<str> needs { cue.win.User, cue.win.Gdi, cue.win.Kernel, cue.com.Ole, Callbacks, std.Unsafe } {
+pub fn run() -> Option<str> needs { cue.win.User, cue.win.Gdi, cue.win.Kernel, cue.com.Ole, cue.tray.Shell, Callbacks, std.Unsafe } {
+    if state_at() != 0 { return .None }
     let other = cue.win.Kernel.open_mutex(0x0010_0000, 0, cue.win.wide(OTHER_CUE))
     if other != 0 { return .Some("The C# Cue is running. Exit it from the tray first: two would answer the same keys.") }
     cue.win.User.dpi_aware(-4)
@@ -362,12 +398,18 @@ pub fn run() -> Option<str> needs { cue.win.User, cue.win.Gdi, cue.win.Kernel, c
     let worker: u32 = 0
     if cue.win.Kernel.thread(0, 0, Callbacks.work(), window, 0, mut worker) == 0 { return .Some("Windows refused the second thread.") }
     app.worker = worker
+    app.module = module
+    app.picture = cue.tray.icon(module, false)
+    app.grey = cue.tray.icon(module, true)
+    app.taskbar = cue.tray.Shell.message_id(cue.win.wide("TaskbarCreated"))
     cue.win.put(at, app)
     cue.win.User.set_data(window, STATE, at)
     cue.win.User.layered(window, 0, 245, 2)
     let hook = cue.win.User.hook(13, Callbacks.key(), module, 0)
     if hook == 0 { return .Some("Windows refused the keyboard hook.") }
+    cue.tray.add(window, app.picture, false)
     while cue.win.User.get_message(message, 0, 0, 0) > 0 { cue.win.User.dispatch(message) }
+    cue.tray.remove(window)
     cue.win.User.unhook(hook)
     .None
 }

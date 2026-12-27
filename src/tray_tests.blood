@@ -1,0 +1,13 @@
+namespace cue.tray
+
+test "the paused icon keeps light and dark apart" {
+    assert greyed(0, 0, 0) == 0
+    assert greyed(255, 255, 255) == 255
+    assert greyed(220, 31, 58) > 60
+    assert greyed(220, 31, 58) < 110
+}
+
+test "the tip says when Cue is paused" {
+    assert tip(true) == "Cue in Blood (paused)"
+    assert tip(false) == "Cue in Blood"
+}
